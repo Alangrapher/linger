@@ -26,6 +26,7 @@ import { ComputerBrowserConnection } from "./browser-connection/computer-browser
 import { ComputerAppGrants } from "./computer-app-grants";
 import { ComputerDetail } from "./computer-detail";
 import { ComputerDirectory } from "./computer-directory";
+import { DesktopIMessageCard } from "./desktop-imessage-card";
 import {
   ConnectComputerDialog,
   NoComputers,
@@ -296,6 +297,7 @@ export function ComputersPage() {
             />
           )}
         </div>
+        <DesktopIMessageCard />
       </main>
 
       {cliInstallAvailable && setupOpen ? (
