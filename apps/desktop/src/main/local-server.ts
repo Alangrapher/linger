@@ -45,6 +45,7 @@ import { downloadInRegion } from "@linger/local-installation/region";
 import { latestLegacyBackup } from "@linger/local-installation/legacy-database";
 import { legacyMigrationPending } from "@linger/local-installation/home";
 import { loadInstance } from "@linger/local-installation/instance";
+import { hasPendingLocalModelsStop } from "@linger/local-installation/local-models";
 import { foldersInUse } from "@linger/local-installation/native-process";
 import {
   bundledToolArchivePath,
@@ -4539,92 +4540,106 @@ export class LocalServerModule implements Module {
       } else {
         this.#preparing = "starting";
         this.#set("preparing", "Starting Linger on this computer…");
-        // The window would show the server as unreachable until it is back.
-        const checkStartedAt = Date.now();
-        let reachable = await this.#reachable(currentRecord.origin);
-        let serverVerified = false;
-        if (!reachable) {
-          // If an earlier restart moved the instance onto a new port before
-          // desktop state caught up, follow the live origin right away instead
-          // of showing Starting with the stale port.
-          const moved = await this.#readInstanceOrigin(currentRecord.home);
-          if (
-            moved &&
-            !sameOrigin(moved, currentRecord.origin) &&
-            (await this.#reachable(moved)) &&
-            (await this.#checkServer({ ...currentRecord, origin: moved }))
-          ) {
-            const previous = currentRecord.origin;
-            currentRecord = { ...currentRecord, origin: moved };
-            await this.#writeRecord(currentRecord);
-            this.#ctx?.log.info("local_server.origin_moved", {
-              from: previous,
-              to: moved,
-            });
-            this.#ready(moved, previous, "port_moved");
-            await this.#syncLocalGateway(currentRecord.home, moved, previous);
-            reachable = true;
-            serverVerified = true;
-          }
-        }
-        this.#ctx?.log.info("local_server.resume_stage", {
-          stage: "fast_ready_check",
-          ms: Date.now() - checkStartedAt,
-        });
-        if (!reachable) {
+        const pendingLocalModelsStop = await hasPendingLocalModelsStop(
+          currentRecord.home,
+        );
+        signal.throwIfAborted();
+        if (pendingLocalModelsStop) {
+          // A pending quit-time local model stop tears down models in the
+          // foreground; show Starting first so the workspace stays closed until
+          // --resume finishes.
           windows?.showStarting();
         } else {
-          repoValid = await validateSourceRepository(currentRecord.repo).then(
-            () => true,
-            () => false,
-          );
-          const existingRuntimeEnv = this.#ctx?.config.get().runtimeEnvironment;
-          const hasRuntimeEnv = Boolean(
-            existingRuntimeEnv && Object.keys(existingRuntimeEnv).length > 0,
-          );
-          if (repoValid && hasRuntimeEnv) {
-            const verified =
-              serverVerified || (await this.#checkServer(currentRecord));
-            if (verified) {
-              const keysMoved = await this.#adoptSourceKeys(currentRecord.home);
-              keysAlreadyAdopted = true;
-              signal.throwIfAborted();
-              // Keys waiting in user.env make the background resume restart
-              // the services, so that resume runs in the foreground instead.
-              if (
-                !keysMoved &&
-                !(await this.#userEnvironmentPending(currentRecord.home))
-              ) {
-                if (!serverVerified) {
-                  this.#ready(
-                    currentRecord.origin,
-                    currentRecord.origin,
-                    "resume_ready",
-                  );
-                  await this.#syncLocalGateway(
-                    currentRecord.home,
-                    currentRecord.origin,
-                    currentRecord.origin,
-                  );
-                  signal.throwIfAborted();
-                }
-                this.#set("ready", "Linger is running on this computer.");
-                this.#ctx?.log.info("local_server.resume_fast_ready", {
-                  ms: Date.now() - startedAt,
-                });
-                const reconcileAbort = new AbortController();
-                this.#reconcileAbort = reconcileAbort;
-                const reconcileSignal = AbortSignal.any([
-                  signal,
-                  reconcileAbort.signal,
-                ]);
-                void this.#reconcileAfterFastReady(
-                  currentRecord,
-                  reconcileAbort,
-                  reconcileSignal,
-                  startedAt,
+          // The window would show the server as unreachable until it is back.
+          const checkStartedAt = Date.now();
+          let reachable = await this.#reachable(currentRecord.origin);
+          let serverVerified = false;
+          if (!reachable) {
+            // If an earlier restart moved the instance onto a new port before
+            // desktop state caught up, follow the live origin right away instead
+            // of showing Starting with the stale port.
+            const moved = await this.#readInstanceOrigin(currentRecord.home);
+            if (
+              moved &&
+              !sameOrigin(moved, currentRecord.origin) &&
+              (await this.#reachable(moved)) &&
+              (await this.#checkServer({ ...currentRecord, origin: moved }))
+            ) {
+              const previous = currentRecord.origin;
+              currentRecord = { ...currentRecord, origin: moved };
+              await this.#writeRecord(currentRecord);
+              this.#ctx?.log.info("local_server.origin_moved", {
+                from: previous,
+                to: moved,
+              });
+              this.#ready(moved, previous, "port_moved");
+              await this.#syncLocalGateway(currentRecord.home, moved, previous);
+              reachable = true;
+              serverVerified = true;
+            }
+          }
+          this.#ctx?.log.info("local_server.resume_stage", {
+            stage: "fast_ready_check",
+            ms: Date.now() - checkStartedAt,
+          });
+          if (!reachable) {
+            windows?.showStarting();
+          } else {
+            repoValid = await validateSourceRepository(currentRecord.repo).then(
+              () => true,
+              () => false,
+            );
+            const existingRuntimeEnv =
+              this.#ctx?.config.get().runtimeEnvironment;
+            const hasRuntimeEnv = Boolean(
+              existingRuntimeEnv && Object.keys(existingRuntimeEnv).length > 0,
+            );
+            if (repoValid && hasRuntimeEnv) {
+              const verified =
+                serverVerified || (await this.#checkServer(currentRecord));
+              if (verified) {
+                const keysMoved = await this.#adoptSourceKeys(
+                  currentRecord.home,
                 );
-                return;
+                keysAlreadyAdopted = true;
+                signal.throwIfAborted();
+                // Keys waiting in user.env make --resume restart services, so
+                // that resume runs in the foreground instead.
+                if (
+                  !keysMoved &&
+                  !(await this.#userEnvironmentPending(currentRecord.home))
+                ) {
+                  if (!serverVerified) {
+                    this.#ready(
+                      currentRecord.origin,
+                      currentRecord.origin,
+                      "resume_ready",
+                    );
+                    await this.#syncLocalGateway(
+                      currentRecord.home,
+                      currentRecord.origin,
+                      currentRecord.origin,
+                    );
+                    signal.throwIfAborted();
+                  }
+                  this.#set("ready", "Linger is running on this computer.");
+                  this.#ctx?.log.info("local_server.resume_fast_ready", {
+                    ms: Date.now() - startedAt,
+                  });
+                  const reconcileAbort = new AbortController();
+                  this.#reconcileAbort = reconcileAbort;
+                  const reconcileSignal = AbortSignal.any([
+                    signal,
+                    reconcileAbort.signal,
+                  ]);
+                  void this.#reconcileAfterFastReady(
+                    currentRecord,
+                    reconcileAbort,
+                    reconcileSignal,
+                    startedAt,
+                  );
+                  return;
+                }
               }
             }
           }
@@ -5086,15 +5101,23 @@ export class LocalServerModule implements Module {
     const localModelsRestored =
       outcome.details?.localModelsRestored === true ||
       restoredLocalModels.length > 0;
+    const localModelsStopRetried =
+      outcome.details?.localModelsStopRetried === true;
     const adoptedRuntime = this.#adoptRuntime(outcome.runtime);
     if (localModelsRestored) {
       this.#ctx?.log.info("local_server.local_models_restored", {
         ...(restoredLocalModels.length ? { models: restoredLocalModels } : {}),
       });
+    }
+    if (localModelsStopRetried) {
+      this.#ctx?.log.info("local_server.local_models_stop_retried");
+    }
+    if ((localModelsRestored || localModelsStopRetried) && !adoptedRuntime) {
       // When services were already running, the Computer Daemon may have
-      // probed `library status` while quit-unloaded models were still idle.
+      // probed `library status` while quit-unloaded models were still idle or
+      // before a pending quit-time stop retry tore down lingering models.
       // Signal a restart/refresh when `#adoptRuntime` did not already do so.
-      if (!adoptedRuntime) this.#ctx?.bus.emit("computer.runtime");
+      this.#ctx?.bus.emit("computer.runtime");
     }
     const { source, origin } = outcome.details ?? {};
     return {
@@ -5300,6 +5323,8 @@ interface ResumeOutcome {
     localModelsDegraded?: unknown;
     // Set when resume revived the local stack or reloaded library models.
     localModelsRestored?: unknown;
+    // Set when resume retried an unfinished quit-time local model stop.
+    localModelsStopRetried?: unknown;
     // Library model IDs reloaded during resume.
     restoredLocalModels?: unknown;
   };

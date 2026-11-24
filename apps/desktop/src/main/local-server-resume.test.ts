@@ -13,6 +13,10 @@ import {
   instanceRoot,
   privateDirectory,
 } from "@linger/local-installation/instance";
+import {
+  localModelsStopPendingFile,
+  markLocalModelsStopPending,
+} from "@linger/local-installation/local-models";
 import { describe, expect, it, vi } from "vitest";
 
 import { NODE_RUNTIME_VERSION } from "../../../../scripts/local-computer-node-distributions.mjs";
@@ -2690,6 +2694,192 @@ describe("LocalServerModule warm restart fast path", () => {
     expect(
       f.logs.find((entry) => entry.event === "local_server.resume_succeeded"),
     ).not.toMatchObject({ fields: { background: true } });
+    await f.host.stop("quit");
+  });
+
+  it("shows Starting and resumes in the foreground before opening the workspace when a quit-time local model stop is pending", async () => {
+    const root = tempDirectory();
+    const repo = createValidRepo(root);
+    const started = path.join(root, "resume-started.flag");
+    const gate = path.join(root, "release-resume.flag");
+    const f = setupResumeFixture(
+      `
+        const fs = require("node:fs");
+        fs.writeFileSync(${JSON.stringify(started)}, "");
+        const timer = setInterval(() => {
+          if (!fs.existsSync(${JSON.stringify(gate)})) return;
+          clearInterval(timer);
+          process.stdout.write(JSON.stringify({
+            code: 0,
+            details: {
+              origin: "http://localhost:3000",
+              localModelsStopRetried: true,
+            },
+          }) + "\\n");
+        }, 10);
+      `,
+      {
+        ...warmOptions,
+        fetch: (async () => new Response("", { status: 200 })) as typeof fetch,
+      },
+    );
+    writeWarmRecord(f.home, repo);
+    await markLocalModelsStopPending(f.home);
+
+    const runtimeEvents = vi.fn();
+    f.bus.on("computer.runtime", runtimeEvents);
+
+    await f.host.start();
+    await waitForInstaller(() => expect(existsSync(started)).toBe(true));
+    expect(f.showStarting).toHaveBeenCalledOnce();
+    expect(f.setServer).not.toHaveBeenCalled();
+    expect(f.module.status().phase).toBe("preparing");
+
+    writeFileSync(gate, "");
+    await waitForInstaller(() => expect(f.module.status().phase).toBe("ready"));
+    expect(f.showStarting).toHaveBeenCalledOnce();
+    expect(f.setServer).toHaveBeenCalledTimes(1);
+    expect(f.setServer).toHaveBeenCalledWith(
+      "http://localhost:3000",
+      "http://localhost:3000",
+      { reason: "resume_ready" },
+    );
+    expect(
+      f.logs.find((entry) => entry.event === "local_server.resume_fast_ready"),
+    ).toBeUndefined();
+    expect(
+      f.logs.find((entry) => entry.event === "local_server.resume_succeeded"),
+    ).not.toMatchObject({ fields: { background: true } });
+    expect(
+      f.logs.find(
+        (entry) => entry.event === "local_server.local_models_stop_retried",
+      ),
+    ).toBeDefined();
+    expect(runtimeEvents).toHaveBeenCalledTimes(1);
+    await f.host.stop("quit");
+  });
+
+  it("skips the port_moved shortcut and shows Starting until foreground resume finishes when a quit-time local model stop is pending", async () => {
+    const root = tempDirectory();
+    const repo = createValidRepo(root);
+    const started = path.join(root, "resume-started.flag");
+    const gate = path.join(root, "release-resume.flag");
+    const f = setupResumeFixture(
+      `
+        const fs = require("node:fs");
+        fs.writeFileSync(${JSON.stringify(started)}, "");
+        const timer = setInterval(() => {
+          if (!fs.existsSync(${JSON.stringify(gate)})) return;
+          clearInterval(timer);
+          process.stdout.write(JSON.stringify({
+            code: 0,
+            details: {
+              origin: "http://localhost:3100",
+              localModelsStopRetried: true,
+            },
+          }) + "\\n");
+        }, 10);
+      `,
+      {
+        ...warmOptions,
+        fetch: (async (input) => {
+          const url = String(input);
+          if (url.startsWith("http://localhost:3100")) {
+            return new Response("", { status: 200 });
+          }
+          throw new Error("offline");
+        }) as typeof fetch,
+      },
+    );
+    writeWarmRecord(f.home, repo);
+    await writeDesktopInstance(f.home, 3100);
+    await markLocalModelsStopPending(f.home);
+
+    const runtimeEvents = vi.fn();
+    f.bus.on("computer.runtime", runtimeEvents);
+
+    await f.host.start();
+    await waitForInstaller(() => expect(existsSync(started)).toBe(true));
+    expect(f.showStarting).toHaveBeenCalledOnce();
+    expect(f.setServer).not.toHaveBeenCalled();
+    expect(
+      f.logs.find((entry) => entry.event === "local_server.origin_moved"),
+    ).toBeUndefined();
+
+    writeFileSync(gate, "");
+    await waitForInstaller(() => expect(f.module.status().phase).toBe("ready"));
+    expect(f.showStarting).toHaveBeenCalledOnce();
+    expect(f.setServer).toHaveBeenCalledTimes(1);
+    expect(f.setServer).toHaveBeenCalledWith(
+      "http://localhost:3100",
+      "http://localhost:3000",
+      { reason: "resume_ready" },
+    );
+    expect(
+      f.logs.find((entry) => entry.event === "local_server.origin_moved"),
+    ).toMatchObject({
+      fields: {
+        from: "http://localhost:3000",
+        to: "http://localhost:3100",
+      },
+    });
+    expect(
+      f.logs.find((entry) => entry.event === "local_server.resume_fast_ready"),
+    ).toBeUndefined();
+    expect(runtimeEvents).toHaveBeenCalledTimes(1);
+    await f.host.stop("quit");
+  });
+
+  it("still takes fast-ready when stop-pending.json is already retired", async () => {
+    const root = tempDirectory();
+    const repo = createValidRepo(root);
+    const f = setupResumeFixture(
+      `process.stdout.write(JSON.stringify({ code: 0, details: { origin: "http://localhost:3000" } }) + "\\n");`,
+      {
+        ...warmOptions,
+        fetch: (async () => new Response("", { status: 200 })) as typeof fetch,
+      },
+    );
+    writeWarmRecord(f.home, repo);
+    const marker = localModelsStopPendingFile(f.home);
+    await privateDirectory(path.dirname(marker));
+    await atomicPrivate(
+      marker,
+      `${JSON.stringify({ recordedAt: "2026-11-26T00:00:00.000Z", retired: true })}\n`,
+    );
+
+    await f.host.start();
+    await waitForInstaller(() => expect(f.module.status().phase).toBe("ready"));
+    expect(f.showStarting).not.toHaveBeenCalled();
+    expect(
+      f.logs.find((entry) => entry.event === "local_server.resume_fast_ready"),
+    ).toBeDefined();
+    await waitForInstaller(() =>
+      expect(
+        f.logs.find((entry) => entry.event === "local_server.resume_succeeded"),
+      ).toMatchObject({ fields: { background: true } }),
+    );
+    await f.host.stop("quit");
+  });
+
+  it("emits computer.runtime once when resume both retries a pending stop and restores local models", async () => {
+    const f = setupResumeFixture(`
+      process.stdout.write(JSON.stringify({
+        code: 0,
+        details: {
+          origin: "http://localhost:3000",
+          localModelsStopRetried: true,
+          localModelsRestored: true,
+          restoredLocalModels: ["spark-x2.6-4b:Q4_K_M"],
+        },
+      }) + "\\n");
+    `);
+    const runtimeEvents = vi.fn();
+    f.bus.on("computer.runtime", runtimeEvents);
+
+    await f.host.start();
+    await waitForInstaller(() => expect(f.module.status().phase).toBe("ready"));
+    expect(runtimeEvents).toHaveBeenCalledTimes(1);
     await f.host.stop("quit");
   });
 });

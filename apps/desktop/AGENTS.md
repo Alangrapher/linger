@@ -408,12 +408,14 @@ Gateway and runs Agents. The daemon exits with the app.
   when the instance's `user.env` changed. On a non-update warm launch when the
   saved origin already answers, `validateSourceRepository` passes, the HMAC
   `#checkServer` identity proof succeeds, `runtimeEnvironment` is non-empty,
-  and no legacy source keys were moved, `LocalServer` enters `ready`
+  no legacy source keys were moved, no `user.env` changes are pending, and no
+  unretired quit-time local model stop (`stop-pending.json`) is pending,
+  `LocalServer` enters `ready`
   immediately (`local_server.resume_fast_ready`) and runs `--resume`
   reconciliation asynchronously in the background (abortable on stop, reset, or
   a new resume, preserving the ready window on transient background failures
   while still adopting runtime updates and emitting `computer.runtime` on
-  `localModelsRestored`). Bundled `.tar.zst` offline runtimes hash the
+  `localModelsRestored` or `localModelsStopRetried`). Bundled `.tar.zst` offline runtimes hash the
   compressed stream while decompressing into a staging directory and promote it
   only after digest and byte-count verification; Windows NSIS packaging stores
   pre-compressed archives (`.tar.gz`, `.tar.zst`, `.tgz`, `.zip`) with
@@ -961,7 +963,13 @@ Gateway and runs Agents. The daemon exits with the app.
   that keep running: `LocalServer` starts `installer.js --home <default
 home> --stop-local-models` under `ELECTRON_RUN_AS_NODE`, detached, with
   its output in `<home>/installer/local-models-stop.log`, and does not wait
-  for it. If the installed kit fails verification, the helper exits with a
+  for it. Its steps share one stop budget with reserved time for `stack down`
+  so slow commands on a busy machine can finish; if a quit-time stop still
+  fails or is cut short, `<home>/runtime/localmodels/stop-pending.json` remains
+  and the next launch shows Starting and bypasses warm fast-ready (including the
+  `port_moved` shortcut) so `--resume` retries the stop once in the foreground
+  before opening the workspace and refreshes the Computer Daemon
+  (`computer.runtime`) when a retry runs. If the installed kit fails verification, the helper exits with a
   failure and logs the repair guidance; the app still quits, and no unverified
   tool runs. It runs only when `desktop/local-server.json` names an
   installation. The Computer exits with the app, so nothing uses the models
