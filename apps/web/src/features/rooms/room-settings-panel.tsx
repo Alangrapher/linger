@@ -98,7 +98,7 @@ function RoomSettingsContent({
   const [leaving, setLeaving] = useState(false);
   const leave = useRoomParticipation(room);
   const t = useT();
-  const groupRoom = room.kind === "room";
+  const groupRoom = room.kind === "room" && !room.channel;
   return (
     <div
       className="agent-settings-column workspace-scrollbar flex h-full min-h-0 flex-col gap-8 overflow-y-auto bg-sidebar/50 pb-4 [scrollbar-gutter:stable_both-edges]"
