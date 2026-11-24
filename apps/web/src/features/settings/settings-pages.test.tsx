@@ -137,6 +137,7 @@ describe("Settings surfaces", () => {
     ).toEqual([
       "Account",
       "Computers",
+      "Channels",
       "Models",
       "Phones",
       "Voice",
@@ -295,6 +296,7 @@ describe("Settings surfaces", () => {
     ).toEqual([
       "Account",
       "Computers",
+      "Channels",
       "Models",
       "Phones",
       "Voice",
