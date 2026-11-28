@@ -17,9 +17,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,14 +28,6 @@ import (
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/process"
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
-)
-
-const (
-	senseVoiceORTPreloadFile = "_linger_sherpa_ort_preload.pth"
-	// Executed automatically by site.py on Windows so sherpa_onnx loads its
-	// bundled onnxruntime.dll before PreferSystem32Images resolves System32's
-	// incompatible inbox copy.
-	senseVoiceORTPreloadLine = "import ctypes, importlib.util, pathlib, sys; _s = importlib.util.find_spec(\"sherpa_onnx\") if sys.platform == \"win32\" else None; _r = list(_s.submodule_search_locations) if _s and _s.submodule_search_locations else ([str(pathlib.Path(_s.origin).resolve().parent)] if _s and _s.origin else []); [ctypes.WinDLL(str(pathlib.Path(d) / \"lib\" / \"onnxruntime.dll\")) for d in _r if (pathlib.Path(d) / \"lib\" / \"onnxruntime.dll\").is_file()]\n"
 )
 
 const (
@@ -331,6 +323,7 @@ func (s *SpeechLibrary) Refresh(ctx context.Context) wire.LocalSpeechSnapshot {
 		s.lastFallbackRsn = snap.Runtime.FallbackReason
 	}
 	s.mu.Unlock()
+	s.ensureSpeechPlatformPreload()
 	s.commitAndPublish(snap)
 	return snap
 }
@@ -438,8 +431,8 @@ func (s *SpeechLibrary) startStreamingAction(ctx context.Context, action SpeechA
 	if err != nil {
 		return &wire.LocalSpeechActionRefusal{Code: CodeToolFailed, Detail: err.Error()}, true
 	}
-	s.ensureSenseVoiceORTPreload()
 	cmd := s.tool.commandArgs(s.environment, s.speechActionArgs(action))
+	s.prepareSpeechCommand(cmd)
 	process.Prepare(cmd)
 	var stderrBuf bytes.Buffer
 	cmd.Stdout = outFile
@@ -556,7 +549,6 @@ func (s *SpeechLibrary) Transcribe(ctx context.Context, req SpeechTranscribeRequ
 	if err != nil {
 		return SpeechTranscribeResult{}, err
 	}
-	s.ensureSenseVoiceORTPreload()
 	result, err := s.postTranscription(ctx, baseURL, keyFile, audioBytes, req)
 	if err != nil && isRetryableSidecarDialError(err) {
 		// Sidecar may have exited after idle stop; restart once and retry.
@@ -590,6 +582,8 @@ func (s *SpeechLibrary) Transcribe(ctx context.Context, req SpeechTranscribeRequ
 func (s *SpeechLibrary) ensureSidecar(ctx context.Context, forceRestart bool) (baseURL, keyFile string, err error) {
 	s.startMu.Lock()
 	defer s.startMu.Unlock()
+
+	s.ensureSpeechPlatformPreload()
 
 	if !forceRestart {
 		s.mu.Lock()
@@ -808,20 +802,27 @@ func (s *SpeechLibrary) postTranscription(
 }
 
 func (s *SpeechLibrary) runTool(ctx context.Context, args []string) (stdout, stderr string, err error) {
-	s.ensureSenseVoiceORTPreload()
-	cmd := s.tool.commandArgs(s.environment, args)
-	var outBuf, errBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &errBuf
-	if err := cmd.Start(); err != nil {
-		return "", "", err
+	var customize func(*exec.Cmd)
+	if sub := localmodelsSubcommand(args); len(sub) > 0 && sub[0] == "speech" {
+		customize = s.prepareSpeechCommand
 	}
-	waitErr := cmd.Wait()
-	if ctx.Err() != nil {
-		_ = cmd.Process.Kill()
-		return outBuf.String(), errBuf.String(), ctx.Err()
+	outBytes, errBytes, code, runErr := s.tool.runBufferedWith(
+		ctx,
+		s.environment,
+		s.jobDirectory,
+		"speech",
+		maxSpeechResponseBytes,
+		args,
+		nil,
+		customize,
+	)
+	if runErr != nil {
+		return string(outBytes), string(errBytes), runErr
 	}
-	return outBuf.String(), errBuf.String(), waitErr
+	if code != 0 {
+		return string(outBytes), string(errBytes), fmt.Errorf("localmodels exited with code %d", code)
+	}
+	return string(outBytes), string(errBytes), nil
 }
 
 type speechStatusDoc struct {
@@ -1362,27 +1363,4 @@ func isRetryableSidecarDialError(err error) bool {
 	}
 	var opErr *net.OpError
 	return errors.As(err, &opErr)
-}
-
-func (s *SpeechLibrary) ensureSenseVoiceORTPreload() {
-	if s.tool == nil {
-		return
-	}
-	ensureSenseVoiceORTPreloadForOS(runtime.GOOS, s.tool.BaseDirectory)
-}
-
-func ensureSenseVoiceORTPreloadForOS(goos, baseDir string) {
-	if goos != "windows" || strings.TrimSpace(baseDir) == "" {
-		return
-	}
-	sitePackages := filepath.Join(baseDir, "frontends", "speech-sv", "Lib", "site-packages")
-	info, err := os.Stat(sitePackages)
-	if err != nil || !info.IsDir() {
-		return
-	}
-	preloadPath := filepath.Join(sitePackages, senseVoiceORTPreloadFile)
-	if existing, err := os.ReadFile(preloadPath); err == nil && string(existing) == senseVoiceORTPreloadLine {
-		return
-	}
-	_ = os.WriteFile(preloadPath, []byte(senseVoiceORTPreloadLine), 0o600)
 }

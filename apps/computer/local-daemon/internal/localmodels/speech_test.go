@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -375,36 +377,36 @@ func TestParseSpeechRefusalMatchesKitErrorEvents(t *testing.T) {
 	}
 }
 
-func TestEnsureSenseVoiceORTPreloadForOS(t *testing.T) {
-	baseDir := t.TempDir()
-	// Missing speech-sv frontend directory is a safe no-op (must not create directories).
-	ensureSenseVoiceORTPreloadForOS("windows", baseDir)
-	sitePackages := filepath.Join(baseDir, "frontends", "speech-sv", "Lib", "site-packages")
-	if _, err := os.Stat(sitePackages); !os.IsNotExist(err) {
-		t.Fatalf("expected absent site-packages to stay uncreated, stat err=%v", err)
+func TestSpeechLibraryWindowsORTPreload(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-specific onnxruntime preload")
 	}
-
-	if err := os.MkdirAll(sitePackages, 0o755); err != nil {
+	fake := newFakeTool(t)
+	sitePackages := filepath.Join(fake.tool.BaseDirectory, "frontends", "speech-sv", "Lib", "site-packages")
+	if err := os.MkdirAll(sitePackages, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Non-Windows platforms do not install the Windows ORT preload hook.
-	ensureSenseVoiceORTPreloadForOS("linux", baseDir)
-	preloadPath := filepath.Join(sitePackages, senseVoiceORTPreloadFile)
-	if _, err := os.Stat(preloadPath); !os.IsNotExist(err) {
-		t.Fatalf("expected linux run to skip preload file, stat err=%v", err)
-	}
+	lib := NewSpeech(SpeechOptions{
+		Tool:         &fake.tool,
+		Environment:  fakeSpeechEnv(),
+		JobDirectory: filepath.Join(t.TempDir(), "jobs"),
+	})
+	defer lib.Close()
 
-	// Windows writes the hook cleanly and leaves it unchanged on repeated runs.
-	ensureSenseVoiceORTPreloadForOS("windows", baseDir)
-	got, err := os.ReadFile(preloadPath)
-	if err != nil {
-		t.Fatalf("expected preload file on windows: %v", err)
+	cmd := exec.Command(fake.tool.Python)
+	cmd.Env = []string{"PYTHONPATH=" + fake.tool.ModuleDirectory}
+	lib.prepareSpeechCommand(cmd)
+
+	siteCustomize := filepath.Join(fake.tool.StateDirectory, "speech-preload", "sitecustomize.py")
+	if _, err := os.Stat(siteCustomize); err != nil {
+		t.Fatalf("expected sitecustomize.py at %s: %v", siteCustomize, err)
 	}
-	if string(got) != senseVoiceORTPreloadLine {
-		t.Fatalf("unexpected preload file content: %q", string(got))
+	pthFile := filepath.Join(sitePackages, "_linger_sherpa_ort_preload.pth")
+	if _, err := os.Stat(pthFile); err != nil {
+		t.Fatalf("expected venv preload .pth at %s: %v", pthFile, err)
 	}
-	if !strings.HasPrefix(string(got), "import ") {
-		t.Fatalf("expected .pth hook to start with 'import ', got %q", string(got))
+	expectedPrefix := "PYTHONPATH=" + filepath.Join(fake.tool.StateDirectory, "speech-preload") + string(os.PathListSeparator)
+	if len(cmd.Env) != 1 || !strings.HasPrefix(cmd.Env[0], expectedPrefix) {
+		t.Fatalf("expected PYTHONPATH to prepend preload dir, got %v", cmd.Env)
 	}
-	ensureSenseVoiceORTPreloadForOS("windows", baseDir)
 }
