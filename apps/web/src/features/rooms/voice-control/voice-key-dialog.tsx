@@ -459,6 +459,9 @@ function LocalQuickSetupPanel({
     },
   });
 
+  const [cancellingModelId, setCancellingModelId] = useState<string | null>(
+    null,
+  );
   const cancelMutation = useMutation({
     mutationFn: async (modelId: string) => {
       if (!computerId) throw new Error("No online computer");
@@ -467,8 +470,14 @@ function LocalQuickSetupPanel({
         model_id: modelId,
       });
     },
-    onMutate: () => {
+    onError: (cause) => {
+      setCancellingModelId(null);
+      const code = cause instanceof TeamHubError ? cause.code : undefined;
+      setError(speechActionErrorCopy(code, t));
+    },
+    onMutate: (modelId) => {
       setEnablingModelId(null);
+      setCancellingModelId(modelId);
       setError(null);
     },
     onSettled: () => {
@@ -479,6 +488,19 @@ function LocalQuickSetupPanel({
       }
     },
   });
+
+  const cancellingModel = cancellingModelId
+    ? speechQuery.data?.models.find((model) => model.id === cancellingModelId)
+    : undefined;
+  useEffect(() => {
+    if (
+      cancellingModelId &&
+      !cancelMutation.isPending &&
+      cancellingModel?.state !== "downloading"
+    ) {
+      setCancellingModelId(null);
+    }
+  }, [cancelMutation.isPending, cancellingModel?.state, cancellingModelId]);
 
   // Once the target model finishes downloading, automatically enable it.
   const watchedModel = enablingModelId
@@ -578,7 +600,8 @@ function LocalQuickSetupPanel({
                   <div className="flex shrink-0 items-center gap-2 pl-10 sm:pl-0">
                     {isDownloading ? (
                       <Button
-                        loading={cancelMutation.isPending}
+                        disabled={cancellingModelId === model.id}
+                        loading={cancellingModelId === model.id}
                         onClick={() => cancelMutation.mutate(model.id)}
                         size="compact"
                         tone="secondary"
