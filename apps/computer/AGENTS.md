@@ -30,7 +30,11 @@
   relaying `execute:local_asr_transcribe` to the local loopback speech sidecar.
   If the installed `localmodels` build does not yet support `speech`, it
   reports `available: false` (`SPEECH_UNSUPPORTED`) without affecting LLM
-  `local_models`.
+  `local_models`. On Windows it runs each `localmodels speech` command with a
+  private `speech-preload/sitecustomize.py` on `PYTHONPATH`, plus a venv `.pth`
+  when `frontends/speech-sv` exists, so Electron's inherited
+  `PreferSystem32Images` policy cannot load the older inbox
+  `System32\onnxruntime.dll` ahead of `sherpa-onnx`.
 
 ## Structure
 
