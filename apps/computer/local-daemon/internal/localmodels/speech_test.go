@@ -374,3 +374,99 @@ func TestParseSpeechRefusalMatchesKitErrorEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestMapSpeechStatusAcceptsObjectAndStringFallbackDetail(t *testing.T) {
+	rawObj := `{
+		"schema": "localmodels.speech-status/v1",
+		"tool_version": "0.1.0.dev62",
+		"observed_at": "2026-11-28T10:00:00Z",
+		"runtime": {
+			"running": true,
+			"state": "loaded",
+			"requested_device": "gpu",
+			"effective_device": "cpu",
+			"fallback_reason": "gpu_init_failed",
+			"fallback_detail": {"previous_device": "cuda", "error": "CUDA init failed"},
+			"keep_loaded_seconds": 900
+		},
+		"models": []
+	}`
+	snap, _, _, err := mapSpeechStatus(rawObj, time.Now())
+	if err != nil {
+		t.Fatalf("mapSpeechStatus with object fallback_detail failed: %v", err)
+	}
+	if snap.Runtime == nil || snap.Runtime.FallbackReason != "gpu_init_failed" ||
+		snap.Runtime.FallbackDetail != `{"previous_device":"cuda","error":"CUDA init failed"}` {
+		t.Fatalf("unexpected runtime: %+v", snap.Runtime)
+	}
+
+	rawStr := strings.Replace(rawObj, `{"previous_device": "cuda", "error": "CUDA init failed"}`, `"plain reason"`, 1)
+	snap, _, _, err = mapSpeechStatus(rawStr, time.Now())
+	if err != nil {
+		t.Fatalf("mapSpeechStatus with string fallback_detail failed: %v", err)
+	}
+	if snap.Runtime == nil || snap.Runtime.FallbackDetail != "plain reason" {
+		t.Fatalf("unexpected string fallback_detail: %+v", snap.Runtime)
+	}
+}
+
+func TestSpeechLibraryLoopbackClientDisablesProxyAndReconcilesAdoptedDownload(t *testing.T) {
+	fake := newFakeTool(t)
+	downloadingDoc := map[string]any{
+		"schema":       "localmodels.speech-status/v1",
+		"tool_version": "0.1.0.dev62",
+		"observed_at":  "2026-11-28T10:00:00Z",
+		"models": []any{map[string]any{
+			"id":                  "sensevoice-small",
+			"name":                "SenseVoice Small (INT8)",
+			"engine":              "sherpa-onnx",
+			"languages":           []string{"en"},
+			"language_count":      1,
+			"quality_rating":      "fast-cjk",
+			"license":             "MIT",
+			"license_url":         "https://example.com/license",
+			"disk_size_bytes":     100,
+			"vram_estimate_bytes": 0,
+			"ram_estimate_bytes":  100,
+			"gpu_supported":       false,
+			"state":               "downloading",
+			"active":              false,
+		}},
+	}
+	fake.write("speech-status.json", downloadingDoc)
+
+	var pubMu sync.Mutex
+	var published []wire.LocalSpeechSnapshot
+	lib := NewSpeech(SpeechOptions{
+		Tool:             &fake.tool,
+		Environment:      fakeSpeechEnv(),
+		JobDirectory:     filepath.Join(t.TempDir(), "jobs"),
+		ProgressInterval: 40 * time.Millisecond,
+		Publish: func(s wire.LocalSpeechSnapshot) {
+			pubMu.Lock()
+			published = append(published, s)
+			pubMu.Unlock()
+		},
+	})
+	defer lib.Close()
+
+	tr, ok := lib.httpClient.Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatalf("expected loopback speech HTTP client transport with Proxy == nil, got %T (%+v)", lib.httpClient.Transport, tr)
+	}
+
+	snap := lib.Refresh(context.Background())
+	if !snap.Available || len(snap.Models) != 1 || snap.Models[0].State != "downloading" {
+		t.Fatalf("unexpected initial snapshot: %+v", snap)
+	}
+
+	downloadingDoc["models"].([]any)[0].(map[string]any)["state"] = "idle"
+	fake.write("speech-status.json", downloadingDoc)
+
+	waitFor(t, "reconciled idle speech snapshot", func() bool {
+		pubMu.Lock()
+		defer pubMu.Unlock()
+		return len(published) >= 2 && len(published[len(published)-1].Models) == 1 &&
+			published[len(published)-1].Models[0].State == "idle"
+	})
+}
