@@ -374,3 +374,37 @@ func TestParseSpeechRefusalMatchesKitErrorEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureSenseVoiceORTPreloadForOS(t *testing.T) {
+	baseDir := t.TempDir()
+	// Missing speech-sv frontend directory is a safe no-op (must not create directories).
+	ensureSenseVoiceORTPreloadForOS("windows", baseDir)
+	sitePackages := filepath.Join(baseDir, "frontends", "speech-sv", "Lib", "site-packages")
+	if _, err := os.Stat(sitePackages); !os.IsNotExist(err) {
+		t.Fatalf("expected absent site-packages to stay uncreated, stat err=%v", err)
+	}
+
+	if err := os.MkdirAll(sitePackages, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Non-Windows platforms do not install the Windows ORT preload hook.
+	ensureSenseVoiceORTPreloadForOS("linux", baseDir)
+	preloadPath := filepath.Join(sitePackages, senseVoiceORTPreloadFile)
+	if _, err := os.Stat(preloadPath); !os.IsNotExist(err) {
+		t.Fatalf("expected linux run to skip preload file, stat err=%v", err)
+	}
+
+	// Windows writes the hook cleanly and leaves it unchanged on repeated runs.
+	ensureSenseVoiceORTPreloadForOS("windows", baseDir)
+	got, err := os.ReadFile(preloadPath)
+	if err != nil {
+		t.Fatalf("expected preload file on windows: %v", err)
+	}
+	if string(got) != senseVoiceORTPreloadLine {
+		t.Fatalf("unexpected preload file content: %q", string(got))
+	}
+	if !strings.HasPrefix(string(got), "import ") {
+		t.Fatalf("expected .pth hook to start with 'import ', got %q", string(got))
+	}
+	ensureSenseVoiceORTPreloadForOS("windows", baseDir)
+}

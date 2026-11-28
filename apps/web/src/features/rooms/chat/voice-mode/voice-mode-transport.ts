@@ -45,6 +45,22 @@ function runtimeFailureMessage(code: string | undefined) {
   if (code === "asr_auth_rejected") return m.runtimeKeyRejected;
   if (code === "asr_permission_denied") return m.runtimeKeyNotPermitted;
   if (code === "asr_balance_exhausted") return m.runtimeBalanceExhausted;
+  if (code === "local_computer_offline" || code === "local_computer_not_found")
+    return m.runtimeLocalComputerOffline;
+  if (
+    code === "tool_not_installed" ||
+    code === "speech_unsupported" ||
+    code === "local_speech_unsupported"
+  )
+    return m.runtimeLocalAsrUnavailable;
+  if (
+    code === "sidecar_start_failed" ||
+    code?.startsWith("sidecar_") ||
+    code?.startsWith("local_asr_") ||
+    code?.startsWith("transcribe_") ||
+    code === "invalid_audio"
+  )
+    return m.runtimeLocalAsrFailed;
   if (code?.startsWith("network_") || code === "asr_connect_timeout")
     return m.runtimeUnreachable;
   return m.runtimeStopped;

@@ -25,6 +25,12 @@ export const voiceSessionMessages = defineMessages("voiceSession", {
     "Your Soniox balance or usage limit is used up. Add credits in the Soniox Console, then try again.",
   runtimeUnreachable:
     "Cannot reach the voice service. Check your network or proxy, then try again.",
+  runtimeLocalComputerOffline:
+    "Local Computer is offline. Reconnect it or switch the speech provider in Settings › Voice, then try again.",
+  runtimeLocalAsrUnavailable:
+    "Local speech recognition is unavailable. Check the local voice setup in Settings › Voice, then try again.",
+  runtimeLocalAsrFailed:
+    "Local speech recognition failed. Check the selected model in Settings › Voice, then try again.",
   recognitionDisconnected:
     "Voice recognition disconnected. Your unsent text is kept.",
   microphoneDisconnectedKept:
