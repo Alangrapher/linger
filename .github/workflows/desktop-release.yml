@@ -1,7 +1,7 @@
 name: Desktop release
 
-# Pushing a desktop-v<version> tag builds the macOS (Apple silicon), Linux x64
-# and Windows x64 packages and uploads them, with SHA256SUMS.txt, to the
+# Pushing a desktop-v<version> tag builds the macOS (Apple silicon and Intel),
+# Linux x64 and Windows x64 packages and uploads them, with SHA256SUMS.txt, to the
 # GitHub Release of that tag in RELEASE_REPO (simplexai-labs/linger unless the
 # variable says otherwise). Stable tags create a draft release so release notes
 # are attached before notifying subscribers or updating releases/latest
@@ -106,26 +106,37 @@ jobs:
           echo "Release repository: $RELEASE_REPO"
 
   build-macos-window-share:
-    name: build-helper (darwin-arm64)
+    name: build-helper (darwin-arm64 & darwin-x64)
     needs: prepare
     runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Compile macOS ScreenCaptureKit window-share helper
+      - name: Compile macOS ScreenCaptureKit window-share helpers
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/window-share"
-          swiftc -O -target arm64-apple-macos14.0 \
-            apps/desktop/packaging/mac/linger-window-share.swift \
-            -o "$RUNNER_TEMP/window-share/linger-window-share"
-          chmod 0755 "$RUNNER_TEMP/window-share/linger-window-share"
-          file "$RUNNER_TEMP/window-share/linger-window-share"
+          for pair in darwin-arm64:arm64-apple-macos14.0 darwin-x64:x86_64-apple-macos14.0; do
+            target="${pair%%:*}"
+            swift_target="${pair#*:}"
+            out="$RUNNER_TEMP/window-share/linger-window-share-$target"
+            swiftc -O -target "$swift_target" \
+              apps/desktop/packaging/mac/linger-window-share.swift \
+              -o "$out"
+            chmod 0755 "$out"
+            file "$out"
+          done
       # An unarchived artifact takes the file's name and ignores `name`, so
-      # the download below asks for linger-window-share.
+      # each download below asks for linger-window-share-<target>.
       - uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/window-share/linger-window-share
+          path: ${{ runner.temp }}/window-share/linger-window-share-darwin-arm64
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/window-share/linger-window-share-darwin-x64
           archive: false
           if-no-files-found: error
           retention-days: 1
@@ -142,9 +153,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [darwin-arm64, linux-x64]
+        target: [darwin-arm64, darwin-x64, linux-x64]
         include:
           - target: darwin-arm64
+            docker_image: dmgtool
+            bundle_localmodels_kit: false
+          - target: darwin-x64
             docker_image: dmgtool
             bundle_localmodels_kit: false
           - target: linux-x64
@@ -156,7 +170,7 @@ jobs:
       LINGER_NATIVE_POSTGRES_DIR: ${{ github.workspace }}/.linger-runtime/native-deps
       # Ship the pinned localmodels kit inside Linux and Windows packages so
       # first setup does not download it (desktop-release.sh fetch-kit).
-      # darwin-arm64 is omitted until the upstream macOS kit signs its Mach-O
+      # macOS targets are omitted until the upstream macOS kit signs its Mach-O
       # binaries (python3.12, _crypt.so, _dbm.so) with a Developer ID and
       # hardened runtime; Apple notarization rejects unsigned binaries inside
       # bundled archives.
@@ -164,20 +178,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        if: matrix.target == 'darwin-arm64'
+        if: startsWith(matrix.target, 'darwin-')
         with:
-          name: linger-window-share
+          name: linger-window-share-${{ matrix.target }}
           path: ${{ runner.temp }}/window-share
           skip-decompress: true
       - name: Mark macOS window-share helper executable
-        if: matrix.target == 'darwin-arm64'
-        run: chmod 0755 "${{ runner.temp }}/window-share/linger-window-share"
+        if: startsWith(matrix.target, 'darwin-')
+        run: chmod 0755 "${{ runner.temp }}/window-share/linger-window-share-${{ matrix.target }}"
       - uses: ./.github/actions/desktop-build
         with:
           target: ${{ matrix.target }}
           docker-image: ${{ matrix.docker_image }}
           require-macos-signing: ${{ needs.prepare.outputs.publish == 'true' && env.RELEASE_REPO == 'simplexai-labs/linger' }}
-          macos-window-share-bin: ${{ matrix.target == 'darwin-arm64' && format('{0}/window-share/linger-window-share', runner.temp) || '' }}
+          macos-window-share-bin: ${{ startsWith(matrix.target, 'darwin-') && format('{0}/window-share/linger-window-share-{1}', runner.temp, matrix.target) || '' }}
           ghcr-token: ${{ github.token }}
           diagnostics-upload-url: ${{ secrets.LINGER_DIAGNOSTICS_UPLOAD_URL }}
           macos-developer-id-p12-base64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
