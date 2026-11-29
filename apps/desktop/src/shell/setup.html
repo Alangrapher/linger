@@ -7178,7 +7178,10 @@
       };
 
       const render = () => {
-        if (!state) return;
+        // A state pushed before getState answers has no step yet: drawing
+        // it would show the plain scene and top bar for a moment before the
+        // welcome.
+        if (!state || step === undefined) return;
         document.body.dataset.platform = state.platform;
         // Where the tray icon lives on this platform.
         for (const el of document.querySelectorAll("[data-tray]"))

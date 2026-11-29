@@ -403,6 +403,13 @@ describe("setup page two-step welcome", () => {
     expect(document.body.dataset.ready).toBeUndefined();
     expect(document.body.dataset.look).toBeUndefined();
 
+    // The main process pushes a state when the window shows, often before
+    // getState answers (it refreshes permissions and sign-in first). The
+    // page has no step yet and must not draw that state.
+    listener!({ ...welcome({ state: "checking" }), windowShown: true });
+    expect(document.body.dataset.ready).toBeUndefined();
+    expect(document.body.dataset.look).toBeUndefined();
+
     resolveState({ ...welcome({ state: "checking" }), windowShown: false });
     await vi.waitFor(() =>
       expect(
