@@ -4664,12 +4664,14 @@
         introStarted = true;
         const words = introWords();
         const logo = $("intro-logo");
+        // The animation the intro's time counts from.
+        let lead;
         if (REDUCE) {
-          fadeIn(logo);
+          lead = fadeIn(logo);
           words.forEach((word) => fadeIn(word, 200));
         } else {
           const part = (selector) => logo.querySelector(selector);
-          anim(
+          lead = anim(
             part(".mk-trace"),
             [{ strokeDashoffset: 100 }, { strokeDashoffset: 0 }],
             { duration: 1050, easing: "cubic-bezier(0.45, 0, 0.2, 1)" },
@@ -4702,11 +4704,27 @@
           );
         }
         $("welcome-checking").dataset.intro = "playing";
-        if (!introDone)
+        if (!introDone) countIntro(lead);
+      };
+      // The intro's time runs from its first frame, not from the call: a
+      // busy renderer can take seconds to draw it, and a clock started
+      // earlier would cut the animation short. An animation is ready when
+      // its first frame starts; one that never gets there still hands off
+      // after INTRO_WAIT_MS.
+      const INTRO_WAIT_MS = 5000;
+      const countIntro = (lead) => {
+        let counting = false;
+        const count = () => {
+          if (counting) return;
+          counting = true;
           setTimeout(() => {
             introDone = true;
             render();
           }, INTRO_MS);
+        };
+        if (!lead?.ready) return count();
+        lead.ready.then(count, count);
+        setTimeout(count, INTRO_WAIT_MS);
       };
       // The hand-off to step 1: the welcome's mark flies along a gentle
       // curve into the picked card's mark, the title fades, and the cards

@@ -449,6 +449,50 @@ describe("setup page two-step welcome", () => {
     expect($("welcome-checking").dataset.intro).toBeUndefined();
   });
 
+  it("counts INTRO_MS from the intro's first frame, not from when it was asked to play", async () => {
+    // A busy renderer: the intro's animations stay pending until a frame is
+    // drawn, which here is when the test resolves `ready`.
+    let firstFrame!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      firstFrame = resolve;
+    });
+    const animate = vi.fn(() => ({
+      ready,
+      finished: new Promise(() => {}),
+      cancel: () => {},
+    }));
+    const original = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "animate",
+    );
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    });
+    try {
+      await openPage(
+        { ...welcome({ state: "checking" }), windowShown: true },
+        "welcome",
+        "en",
+        80,
+      );
+      expect(stage()).toBe("intro");
+      expect($("welcome-checking").dataset.intro).toBe("playing");
+      expect(animate).toHaveBeenCalled();
+      // Well past INTRO_MS with no frame drawn: the intro is still showing.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(stage()).toBe("intro");
+      firstFrame();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(stage()).toBe("intro");
+      await vi.waitFor(() => expect(stage()).toBe("choose"), { timeout: 2000 });
+    } finally {
+      if (original)
+        Object.defineProperty(Element.prototype, "animate", original);
+      else delete (Element.prototype as { animate?: unknown }).animate;
+    }
+  });
+
   it("holds the welcome intro while hidden and starts once document visibility becomes visible", async () => {
     const original = Object.getOwnPropertyDescriptor(
       document,
