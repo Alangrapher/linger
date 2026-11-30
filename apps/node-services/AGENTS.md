@@ -36,7 +36,7 @@
   aborts), preserving the exact `running` order so shutdown starts media
   draining immediately while other roles stop in reverse (`document` first).
   Passing `--wait-teamhub` to `src/main.ts` (as `scripts/dev-supervisor.ts
-  --compiled` does so `dist/main.js` boots immediately alongside TeamHub
+--compiled` does so `dist/main.js` boots immediately alongside TeamHub
   instead of blocking before spawn) waits for TeamHub's `/healthz`
   (`src/teamhub-health.ts`) once, just before the first TeamHub-dependent role
   (`agent`, `voice`, or `channels`), while `memory`, `llm-wiki`, and the eager

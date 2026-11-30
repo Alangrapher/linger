@@ -303,7 +303,7 @@ describe("context-instructions feature", () => {
       connectedApps: true,
       connectedAppKeys: [],
       connectableAppKeys: [],
-      compactInstructions: false,
+      instructionTier: "full" as const,
     };
 
     const normal = composeContextFeatures({
@@ -334,9 +334,20 @@ describe("context-instructions feature", () => {
         agent: { name: "Research Partner", instructions: "be helpful" },
       }).context,
       features: [createContextInstructionsFeature()],
-    }).contextInstructions({ ...facts, compactInstructions: true })!;
+    }).contextInstructions({ ...facts, instructionTier: "compact" })!;
     expect(compactIMessage).toContain("External channel (iMessage)");
     expect(compactIMessage).toContain("html_fragment");
+
+    const minimalWeChat = composeContextFeatures({
+      context: makeTestFeatureContext({
+        roomKind: "direct",
+        roomChannel: "wechat",
+        agent: { name: "Research Partner", instructions: "be helpful" },
+      }).context,
+      features: [createContextInstructionsFeature()],
+    }).contextInstructions({ ...facts, instructionTier: "minimal" })!;
+    expect(minimalWeChat).toContain("External channel (WeChat)");
+    expect(minimalWeChat).toContain("html_fragment");
   });
 });
 

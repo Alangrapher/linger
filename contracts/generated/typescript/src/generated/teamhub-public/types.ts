@@ -6053,13 +6053,6 @@ export interface components {
       package: string;
     };
     /**
-     * @description Personal Room participation; leaving preserves membership and its role.
-     * @enum {string}
-     */
-    RoomParticipationStatus: "joined" | "left";
-    /** @enum {string} */
-    RoomKind: "room" | "direct" | "thread";
-    /**
      * Format: int64
      * @description Monotonically increasing sequence allocated within one Room.
      * @example 42
@@ -9306,20 +9299,6 @@ export interface components {
       calendars: components["schemas"]["GoogleCalendar"][];
       next_page_token?: string;
     };
-    /** @description WebRTC audio statistics the browser observed since its previous audio_stats report, as deltas rather than cumulative totals. Reply fields come from the reply track's inbound-rtp stats and packets_sent from the microphone's outbound-rtp stats; a field is absent when the browser does not report it, a replaced reply or microphone track counts from zero, and a counter that went down (packets_lost after late packets) reports 0. No audio or text. */
-    VoiceLiveAudioStats: {
-      interval_ms: number;
-      samples_received?: number;
-      concealed_samples?: number;
-      silent_concealed_samples?: number;
-      concealment_events?: number;
-      inserted_samples_for_deceleration?: number;
-      removed_samples_for_acceleration?: number;
-      /** @description Average jitter buffer delay of the samples emitted in the interval. */
-      jitter_buffer_delay_ms?: number;
-      packets_lost?: number;
-      packets_sent?: number;
-    };
     /**
      * @description Network IM channel provider identifier.
      * @enum {string}
@@ -9386,7 +9365,22 @@ export interface components {
       binding?: components["schemas"]["IMChannelBinding"];
     };
     IMChannelPairingVerifyRequest: {
-      verify_code: string;    };
+      verify_code: string;
+    };
+    /** @description WebRTC audio statistics the browser observed since its previous audio_stats report, as deltas rather than cumulative totals. Reply fields come from the reply track's inbound-rtp stats and packets_sent from the microphone's outbound-rtp stats; a field is absent when the browser does not report it, a replaced reply or microphone track counts from zero, and a counter that went down (packets_lost after late packets) reports 0. No audio or text. */
+    VoiceLiveAudioStats: {
+      interval_ms: number;
+      samples_received?: number;
+      concealed_samples?: number;
+      silent_concealed_samples?: number;
+      concealment_events?: number;
+      inserted_samples_for_deceleration?: number;
+      removed_samples_for_acceleration?: number;
+      /** @description Average jitter buffer delay of the samples emitted in the interval. */
+      jitter_buffer_delay_ms?: number;
+      packets_lost?: number;
+      packets_sent?: number;
+    };
   };
   responses: {
     /** @description The request is malformed or fails validation. */

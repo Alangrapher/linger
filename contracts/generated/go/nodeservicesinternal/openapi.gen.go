@@ -2270,6 +2270,40 @@ type InsertDocumentBlocksSemanticOperationPosition string
 // InternalErrorCode defines model for InternalErrorCode.
 type InternalErrorCode string
 
+// InternalIMChannelPairingPollResult defines model for InternalIMChannelPairingPollResult.
+type InternalIMChannelPairingPollResult struct {
+	Config      *map[string]interface{} `json:"config,omitempty"`
+	Credentials *map[string]interface{} `json:"credentials,omitempty"`
+	ErrorCode   *string                 `json:"error_code,omitempty"`
+	PairingId   string                  `json:"pairing_id"`
+
+	// Provider Network IM channel provider identifier.
+	Provider  IMChannelProvider `json:"provider"`
+	QrCodeUrl *string           `json:"qr_code_url,omitempty"`
+
+	// Status Lifecycle state of an interactive IM channel pairing session.
+	Status IMChannelPairingStatus `json:"status"`
+}
+
+// InternalIMChannelPairingStartRequest defines model for InternalIMChannelPairingStartRequest.
+type InternalIMChannelPairingStartRequest struct {
+	LocalTokens *[]string `json:"local_tokens,omitempty"`
+
+	// Provider Network IM channel provider identifier.
+	Provider IMChannelProvider `json:"provider"`
+}
+
+// InternalIMChannelReconcileResult defines model for InternalIMChannelReconcileResult.
+type InternalIMChannelReconcileResult struct {
+	ActiveBindings int `json:"active_bindings"`
+}
+
+// InternalIMChannelWakeRequest defines model for InternalIMChannelWakeRequest.
+type InternalIMChannelWakeRequest struct {
+	// RoomId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
+	RoomId Id `json:"room_id"`
+}
+
 // LocalAsrTranscribeRequest defines model for LocalAsrTranscribeRequest.
 type LocalAsrTranscribeRequest struct {
 	AudioWavBase64 string `json:"audio_wav_base64"`
@@ -2310,39 +2344,6 @@ type LocalAsrTranscribeSegment struct {
 	Start float32 `json:"start"`
 	Text  string  `json:"text"`
 }
-
-// InternalIMChannelPairingPollResult defines model for InternalIMChannelPairingPollResult.
-type InternalIMChannelPairingPollResult struct {
-	Config      *map[string]interface{} `json:"config,omitempty"`
-	Credentials *map[string]interface{} `json:"credentials,omitempty"`
-	ErrorCode   *string                 `json:"error_code,omitempty"`
-	PairingId   string                  `json:"pairing_id"`
-
-	// Provider Network IM channel provider identifier.
-	Provider  IMChannelProvider `json:"provider"`
-	QrCodeUrl *string           `json:"qr_code_url,omitempty"`
-
-	// Status Lifecycle state of an interactive IM channel pairing session.
-	Status IMChannelPairingStatus `json:"status"`
-}
-
-// InternalIMChannelPairingStartRequest defines model for InternalIMChannelPairingStartRequest.
-type InternalIMChannelPairingStartRequest struct {
-	LocalTokens *[]string `json:"local_tokens,omitempty"`
-
-	// Provider Network IM channel provider identifier.
-	Provider IMChannelProvider `json:"provider"`
-}
-
-// InternalIMChannelReconcileResult defines model for InternalIMChannelReconcileResult.
-type InternalIMChannelReconcileResult struct {
-	ActiveBindings int `json:"active_bindings"`
-}
-
-// InternalIMChannelWakeRequest defines model for InternalIMChannelWakeRequest.
-type InternalIMChannelWakeRequest struct {
-	// RoomId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
-	RoomId Id `json:"room_id"`}
 
 // LocalComputerToolCall defines model for LocalComputerToolCall.
 type LocalComputerToolCall struct {
