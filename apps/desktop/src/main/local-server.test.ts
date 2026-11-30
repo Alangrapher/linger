@@ -5077,6 +5077,82 @@ describe("LocalServerModule after a restart", () => {
     });
   });
 
+  it("stops the local models an unfinished Quick Install started when the person quits", async () => {
+    const f = fixture({}, enrolled);
+    // The plan is saved before anything is deployed; the record only once
+    // the installation succeeds.
+    const plan = (home: string) => {
+      mkdirSync(path.join(home, "runtime", "localmodels"), { recursive: true });
+      writeFileSync(
+        path.join(home, "runtime", "localmodels", "plan.json"),
+        "{}",
+      );
+    };
+    plan(f.home);
+    const picked = path.join(f.root, "elsewhere");
+    mkdirSync(picked, { recursive: true });
+    await f.host.start();
+    await f.module.chooseLocation(picked);
+    const location = f.module.status().location.path;
+    expect(location).not.toBe(f.home);
+    plan(location);
+    await f.host.stop("quit");
+    for (const home of [f.home, location])
+      await waitForInstaller(() =>
+        expect(
+          JSON.parse(
+            readFileSync(path.join(home, "stop-local-models.json"), "utf8"),
+          ),
+        ).toEqual({
+          args: ["--home", home, "--stop-local-models"],
+          runAsNode: "1",
+        }),
+      );
+    expect(existsSync(path.join(f.home, "desktop", "local-server.json"))).toBe(
+      false,
+    );
+  });
+
+  it("does not spawn a duplicate stop when the record already names the chosen location", async () => {
+    const f = fixture({}, enrolled);
+    const customHome = path.join(f.root, "custom-home");
+    mkdirSync(path.join(customHome, "installer"), { recursive: true });
+    mkdirSync(path.join(customHome, "runtime", "localmodels"), {
+      recursive: true,
+    });
+    writeFileSync(
+      path.join(customHome, "runtime", "localmodels", "plan.json"),
+      "{}",
+    );
+    await f.host.start();
+    await f.module.chooseLocation(customHome);
+    expect(f.module.status().location.path).toBe(customHome);
+    mkdirSync(path.join(f.home, "desktop"), { recursive: true });
+    writeFileSync(
+      path.join(f.home, "desktop", "local-server.json"),
+      JSON.stringify({
+        repo: "/source",
+        origin: "http://localhost:3000",
+        home: customHome,
+      }),
+    );
+    await f.host.stop("quit");
+    await waitForInstaller(() =>
+      expect(
+        JSON.parse(
+          readFileSync(path.join(f.home, "stop-local-models.json"), "utf8"),
+        ),
+      ).toEqual({
+        args: ["--home", f.home, "--stop-local-models"],
+        runAsNode: "1",
+      }),
+    );
+    await delay(200);
+    expect(existsSync(path.join(customHome, "stop-local-models.json"))).toBe(
+      false,
+    );
+  });
+
   it("leaves the local models running for an update, and stops none without an installation", async () => {
     const update = fixture({}, enrolled, record);
     await update.host.start();

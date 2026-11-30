@@ -179,7 +179,7 @@ func isManagedProfilePath(stateDir, candidate string, homes ...string) bool {
 	}
 	cleaned := filepath.Clean(candidate)
 	if stateDir != "" {
-		for _, root := range []string{ToolsDirectory(stateDir), stateDir} {
+		for _, root := range []string{ToolsDirectory(stateDir), stateDir, filepath.Join(stateDir, "gateway", "tools")} {
 			if root == "" {
 				continue
 			}

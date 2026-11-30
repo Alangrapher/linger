@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
 )
 
@@ -399,8 +400,79 @@ func TestGatewayRuntimeFollowsTheManagedProfile(t *testing.T) {
 	if !GatewayRuntime(legacyPi, state, "pi") {
 		t.Fatalf("GatewayRuntime did not recognize legacy localmodels/tools/gateway-home: %v", legacyPi)
 	}
+	debugToolsPi := map[string]string{
+		"PI_CODING_AGENT_DIR": filepath.Join(state, "gateway", "tools", "gateway-home", ".pi", "agent"),
+	}
+	if !GatewayRuntime(debugToolsPi, state, "pi") {
+		t.Fatalf("GatewayRuntime did not recognize debug state/gateway/tools/gateway-home: %v", debugToolsPi)
+	}
+	externalGatewayToolsPi := map[string]string{
+		"PI_CODING_AGENT_DIR": filepath.Join(root, "other", "gateway", "tools", "gateway-home", ".pi", "agent"),
+	}
+	if GatewayRuntime(externalGatewayToolsPi, state, "pi") {
+		t.Fatalf("GatewayRuntime should not treat unrelated gateway/tools path as managed: %v", externalGatewayToolsPi)
+	}
 	if GatewayRuntime(byok, "", "codex") {
 		t.Fatal("a Computer without localmodels has no gateway Runtime")
+	}
+}
+
+func TestOverlayEnvironmentAndGatewayRuntimeRecognizeDebugToolsDir(t *testing.T) {
+	ft := newFakeTool(t)
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "runtime", "localmodels", "state")
+	debugToolsDir := filepath.Join(stateDir, "gateway", "tools")
+	debugGatewayPi := filepath.Join(debugToolsDir, "gateway-home", ".pi", "agent")
+	if err := os.MkdirAll(debugGatewayPi, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := privatefs.WriteFile(LegacyToolsMarkerFile(stateDir), []byte(debugToolsDir+"\n"), false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Local mode with an empty overlay environment resolves the marked debug tools gateway-home.
+	writeModelSourceJSON(t, stateDir, map[string]any{
+		"schema":      modelSourceSchema,
+		"mode":        "local",
+		"runtime":     "pi",
+		"environment": map[string]string{},
+	})
+	base := map[string]string{"HOME": filepath.Join(root, "home")}
+	gotLocal := OverlayEnvironment(base, stateDir)
+	if gotLocal["PI_CODING_AGENT_DIR"] != debugGatewayPi {
+		t.Fatalf("expected debug tools gateway-home %q in local mode, got %v", debugGatewayPi, gotLocal)
+	}
+	if !GatewayRuntime(gotLocal, stateDir, "pi") {
+		t.Fatalf("GatewayRuntime did not recognize debug tools gateway-home: %v", gotLocal)
+	}
+
+	// ModelSource.GatewayMode recognizes the debug tools gateway-home stored in model-source.json.
+	writeModelSourceJSON(t, stateDir, map[string]any{
+		"schema":      modelSourceSchema,
+		"mode":        "local",
+		"runtime":     "pi",
+		"environment": map[string]string{"PI_CODING_AGENT_DIR": debugGatewayPi},
+	})
+	tool := ft.tool
+	tool.StateDirectory = stateDir
+	ms := NewModelSource(ModelSourceOptions{Tool: &tool})
+	if mode := ms.GatewayMode("pi"); mode != "local" {
+		t.Fatalf("ModelSource.GatewayMode(pi) = %q, want %q", mode, "local")
+	}
+
+	// Switching from local to subscription must strip the managed debug tools Pi profile.
+	writeModelSourceJSON(t, stateDir, map[string]any{
+		"schema":      modelSourceSchema,
+		"mode":        "subscription",
+		"runtime":     "claude",
+		"environment": map[string]string{},
+	})
+	gotSub := OverlayEnvironment(map[string]string{
+		"HOME":                base["HOME"],
+		"PI_CODING_AGENT_DIR": debugGatewayPi,
+	}, stateDir)
+	if gotSub["PI_CODING_AGENT_DIR"] != "" {
+		t.Fatalf("expected debug tools gateway-home stripped in subscription mode, got %v", gotSub)
 	}
 }
 
