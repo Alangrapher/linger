@@ -83,8 +83,11 @@ import {
   writeResumeLocalModels,
 } from "./localmodels-tool.js";
 import {
+  assertWindowsRecordedServicesVerifiable,
   inspectNativeListeners,
   inspectNativeProcess,
+  NATIVE_PROCESS_IDENTITY_ELEVATED,
+  NATIVE_PROCESS_IDENTITY_UNVERIFIED,
   nativeConfigurationChanged,
   reclaimNativeOrphans,
   SERVICE_RESTART_POLICY,
@@ -140,6 +143,9 @@ vi.mock("./native-process.js", () => {
   const inspectNativeProcess = vi.fn();
   const stopNativeProcess = vi.fn();
   return {
+    assertWindowsRecordedServicesVerifiable: vi.fn(async () => undefined),
+    NATIVE_PROCESS_IDENTITY_UNVERIFIED: "NATIVE_PROCESS_IDENTITY_UNVERIFIED",
+    NATIVE_PROCESS_IDENTITY_ELEVATED: "ELEVATED_PROCESS",
     inspectNativeProcess,
     inspectNativeProcesses: async (root: string, names: readonly string[]) =>
       Promise.all(names.map((name) => inspectNativeProcess(root, name))),
@@ -7247,4 +7253,74 @@ test("cross-version update passes reuseInstalledIfCompatible and lazy resolveEnv
   expect(vi.mocked(prepareRuntime).mock.calls[0]![1]).not.toHaveProperty(
     "reuseInstalled",
   );
+});
+
+test("installNativeSource fails fast before runtime or dependency prep when elevated Windows services block verification", async () => {
+  const f = await fixture();
+  vi.mocked(prepareRuntime).mockClear();
+  vi.mocked(prepareNativeDependencies).mockClear();
+  vi.mocked(prepareNativeDatabase).mockClear();
+  vi.mocked(assertWindowsRecordedServicesVerifiable).mockRejectedValueOnce(
+    Object.assign(
+      new Error(
+        "Native postgres (PID 73932) process identity cannot be verified because its command line is unreadable (likely started by an elevated Administrator launch of Linger); identity record retained.",
+      ),
+      {
+        code: NATIVE_PROCESS_IDENTITY_UNVERIFIED,
+        causeCode: NATIVE_PROCESS_IDENTITY_ELEVATED,
+        service: "postgres",
+        pid: 73932,
+        services: [
+          {
+            name: "postgres",
+            pid: 73932,
+            causeCode: NATIVE_PROCESS_IDENTITY_ELEVATED,
+          },
+          {
+            name: "livekit",
+            pid: 74000,
+            causeCode: "LEASE_MISMATCH",
+          },
+        ],
+      },
+    ),
+  );
+
+  const outcome = await installNativeSource({
+    ...f,
+    name: "native-flow-elevated-preflight",
+    setupChoice: "pi",
+    externalComputer: true,
+    signal: new AbortController().signal,
+    onEvent: () => {},
+  });
+
+  expect(outcome).toMatchObject({
+    code: 1,
+    state: "failed",
+    details: {
+      code: NATIVE_PROCESS_IDENTITY_UNVERIFIED,
+      causeCode: NATIVE_PROCESS_IDENTITY_ELEVATED,
+      unverifiedServices: [
+        {
+          name: "postgres",
+          pid: 73932,
+          causeCode: NATIVE_PROCESS_IDENTITY_ELEVATED,
+        },
+        {
+          name: "livekit",
+          pid: 74000,
+          causeCode: "LEASE_MISMATCH",
+        },
+      ],
+      stage: "preflight",
+    },
+  });
+  expect(outcome.details).not.toHaveProperty("services");
+  expect(outcome.message).toContain("PID 73932");
+  expect(outcome.message).toContain("Data is retained.");
+  expect(outcome.message).not.toContain("Retry the installation.");
+  expect(vi.mocked(prepareRuntime)).not.toHaveBeenCalled();
+  expect(vi.mocked(prepareNativeDependencies)).not.toHaveBeenCalled();
+  expect(vi.mocked(prepareNativeDatabase)).not.toHaveBeenCalled();
 });
