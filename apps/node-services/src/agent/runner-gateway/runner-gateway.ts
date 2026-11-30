@@ -242,6 +242,7 @@ export class RunnerGateway
             ...context.deploymentFeatures,
             shellDialect: shellDialectFromPlatform(
               this.#connections.localComputerPlatform(computerId),
+              "pi",
             ),
           }),
       });

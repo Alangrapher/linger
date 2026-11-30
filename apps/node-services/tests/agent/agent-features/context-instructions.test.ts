@@ -589,11 +589,16 @@ describe("static prompt prefix stability", () => {
 });
 
 describe("Windows shell dialect and Meta-AlterEgo path guardrails", () => {
-  it("maps Local Computer platforms to prompt shell dialects", () => {
+  it("maps Local Computer platforms and runtime types to prompt shell dialects", () => {
     expect(shellDialectFromPlatform("win32")).toBe("windows");
     expect(shellDialectFromPlatform("windows")).toBe("windows");
-    expect(shellDialectFromPlatform("darwin")).toBe("posix");
-    expect(shellDialectFromPlatform("linux")).toBe("posix");
+    expect(shellDialectFromPlatform("win32", "pi")).toBe("windows");
+    expect(shellDialectFromPlatform("windows", "codex")).toBe("windows");
+    expect(shellDialectFromPlatform("win32", "claude")).toBe("posix");
+    expect(shellDialectFromPlatform("windows", "claude")).toBe("posix");
+    expect(shellDialectFromPlatform("darwin", "pi")).toBe("posix");
+    expect(shellDialectFromPlatform("linux", "codex")).toBe("posix");
+    expect(shellDialectFromPlatform(undefined, "pi")).toBe("posix");
     expect(shellDialectFromPlatform(undefined)).toBe("posix");
   });
 

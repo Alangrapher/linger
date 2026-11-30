@@ -310,13 +310,22 @@ describe("Local Context Runtime backend", () => {
   );
 
   it.each([
-    ["win32", { compactInstructions: false, shellDialect: "windows" }],
-    ["windows", { compactInstructions: false, shellDialect: "windows" }],
-    ["darwin", { compactInstructions: false }],
-    ["linux", { compactInstructions: false }],
+    ["win32", "pi", { compactInstructions: false, shellDialect: "windows" }],
+    ["win32", "codex", { compactInstructions: false, shellDialect: "windows" }],
+    ["windows", "pi", { compactInstructions: false, shellDialect: "windows" }],
+    [
+      "windows",
+      "codex",
+      { compactInstructions: false, shellDialect: "windows" },
+    ],
+    ["win32", "claude", { compactInstructions: false }],
+    ["windows", "claude", { compactInstructions: false }],
+    ["darwin", "pi", { compactInstructions: false }],
+    ["linux", "codex", { compactInstructions: false }],
   ] as const)(
-    "returns %s platform shell dialect from preflight",
-    async (platform, expected) => {
+    "returns %s (%s) platform shell dialect from preflight",
+    async (platform, runtimeType, expected) => {
+      const base = requestFixture();
       const { backend } = backendFixture(
         viewContent(FIRST).content,
         undefined,
@@ -328,9 +337,15 @@ describe("Local Context Runtime backend", () => {
       );
       expect(
         await backend.preflight?.({
-          ref: requestFixture().ref,
-          runtime: requestFixture().runtime,
-          signal: requestFixture().signal,
+          ref: base.ref,
+          runtime: {
+            ...base.runtime,
+            placement: {
+              ...base.runtime.placement,
+              runtimeType,
+            },
+          },
+          signal: base.signal,
         }),
       ).toEqual(expected);
     },

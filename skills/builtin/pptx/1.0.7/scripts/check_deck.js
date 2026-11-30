@@ -2,7 +2,7 @@
 // slide has no text, still holds placeholder text, a photo appears on more
 // than one slide, or the slide count differs from the expected one.
 //   node check_deck.js <deck.pptx> [--slides N]
-// (See ../unix/cli.md or ../windows/cli.md for platform-specific shell examples.)
+// (See ../unix/cli.md or ../windows/cli.md for shell-specific examples.)
 // Uses JSZip, which comes with pptxgenjs.
 
 const crypto = require("node:crypto");

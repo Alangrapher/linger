@@ -1,6 +1,6 @@
-# PPTX Shell Commands (macOS / Linux)
+# PPTX Shell Commands (Bash / POSIX)
 
-Run commands from the Context workspace root using your non-login POSIX shell.
+Run commands from the Context workspace root using your non-login Bash/POSIX shell (macOS, Linux, or Bash on Windows).
 
 ## Install PptxGenJS
 

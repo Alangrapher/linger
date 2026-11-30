@@ -98,7 +98,7 @@ Images live in the canvas as image blocks (PNG, JPEG, GIF or WebP, up to 10 MiB)
   The image keeps its place and width.
   - Crop, resize, rotate, recolor or compress with Pillow in the Context's `./agent`
     project (`uv --directory ./agent add pillow`), or with ImageMagick (`magick`) when
-    found on PATH (see `unix/cli.md` on macOS/Linux or `windows/cli.md` on Windows for the tool check). Nothing here is preinstalled; if `uv` or a system
+    found on PATH (read `unix/cli.md` when running Bash/POSIX—including macOS, Linux, or Bash on Windows such as Claude Code—or `windows/cli.md` when running PowerShell such as Windows PowerShell / `pwsh` for the tool check). Nothing here is preinstalled; if `uv` or a system
     tool you need is missing, follow the install rule in your instructions: ask the
     user whether to install it, and install nothing globally without their yes.
   - Generate an image, or change it by description (new background, new style), only

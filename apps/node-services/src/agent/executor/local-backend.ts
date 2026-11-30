@@ -229,6 +229,7 @@ export function createLocalContextRuntimeBackend(
         options.gateway.localComputerPlatform?.(
           request.runtime.placement.computerId,
         ),
+        request.runtime.placement.runtimeType,
       );
       return {
         compactInstructions:

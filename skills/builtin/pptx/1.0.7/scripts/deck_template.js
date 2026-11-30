@@ -2,7 +2,7 @@
 // references/palettes.md, replace the sample slides with layouts from
 // references/layouts.md, then run from the Context workspace:
 //   node <copy>.js <output>.pptx
-// (See ../unix/cli.md or ../windows/cli.md for platform-specific shell examples.)
+// (See ../unix/cli.md or ../windows/cli.md for shell-specific examples.)
 // Requires pptxgenjs in ./agent (npm --prefix ./agent install pptxgenjs).
 
 const { createRequire } = require("node:module");

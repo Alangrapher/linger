@@ -14,10 +14,10 @@ visual, not just a title and bullets. Read this whole file before building.
 Nothing here is preinstalled; set up what the task needs yourself. Install
 PptxGenJS into the current Context's `./agent` project (`npm --prefix ./agent install pptxgenjs`).
 
-Before running any shell command below, read the platform command guide in this
-skill folder matching your OS:
-- macOS / Linux: `unix/cli.md`
-- Windows (PowerShell): `windows/cli.md`
+Before running any shell command below, read the command guide in this
+skill folder matching your active shell:
+- Bash / POSIX shell (macOS, Linux, or Bash on Windows such as Claude Code): `unix/cli.md`
+- PowerShell (Windows PowerShell / `pwsh`): `windows/cli.md`
 
 This skill's folder holds `scripts/deck_template.js` (the starting script,
 with the shared title bar, footer and card helpers), `scripts/check_deck.js`
@@ -193,7 +193,7 @@ slides. If a step cannot run, say why in the report.
 First run the content check (`node <skill folder>/scripts/check_deck.js <deck.pptx> --slides <n>`, see `unix/cli.md` or `windows/cli.md`), which lists every slide's text and flags empty
 slides, leftover placeholder text and a photo used on more than one slide.
 
-Then check for and render images with LibreOffice (`soffice`) and Poppler (`pdftoppm`), using the exact tool-check and render commands in `unix/cli.md` (macOS/Linux) or `windows/cli.md` (Windows):
+Then check for and render images with LibreOffice (`soffice`) and Poppler (`pdftoppm`), using the exact tool-check and render commands in `unix/cli.md` (Bash/POSIX) or `windows/cli.md` (PowerShell):
 
 ```text
 soffice --headless --convert-to pdf --outdir <dir> <deck.pptx>
@@ -208,7 +208,7 @@ available, say so in the report.
 Check in two levels, so slide images do not fill your context:
 
 1. **Overview**: tile the slide images into contact sheets (with ImageMagick
-   `montage` when found using the platform command in `unix/cli.md` or `windows/cli.md`, otherwise with Pillow in
+   `montage` when found using the command for your active shell in `unix/cli.md` or `windows/cli.md`, otherwise with Pillow in
    `./agent`; 4 per row, about 400 px wide each, up to 12 slides per sheet), open the
    sheets, and list the slides that look wrong or uncertain against the
    checklist below.

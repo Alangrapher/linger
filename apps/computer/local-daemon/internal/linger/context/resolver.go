@@ -88,6 +88,10 @@ const codexWindowsPowerShellGuide = "Shell on Windows: your shell runs PowerShel
 // conventions for Operations running on a Windows Local Computer.
 const WindowsHostEnvironmentGuide = "Windows environment: prefer `python` or `py -3` over `python3`, because Windows Python and Miniconda installs often lack `python3.exe` and `python3` may hit the Microsoft Store stub (`Python was not found`). If Python is not on PATH, check `py -3` or common Miniconda/Anaconda paths such as `$env:USERPROFILE\\miniconda3\\python.exe`. Do not run `find -L`; list Task or symlinked directories directly with `Get-ChildItem -LiteralPath './playground/<task-id>/'` rather than bare `Get-ChildItem -Recurse` over `./playground/` (which skips NTFS junctions by default). Use `Get-Command <name>` instead of `command -v`, set `$env:NODE_PATH = \"$PWD\\agent\\node_modules\"` in PowerShell rather than inline `VAR=val cmd`, and avoid piping commands whose failure matters through `| head` or `| tail`, because pipes can mask non-zero exit codes."
 
+// windowsBashHostEnvironmentGuide describes Windows Python and Bash
+// conventions for Claude Operations running in Bash on a Windows Local Computer.
+const windowsBashHostEnvironmentGuide = "Windows environment: prefer `python` or `py -3` over `python3`, because Windows Python and Miniconda installs often lack `python3.exe` and `python3` may hit the Microsoft Store stub (`Python was not found`). If Python is not on PATH, check `py -3` or common Miniconda/Anaconda paths such as `\"$USERPROFILE/miniconda3/python.exe\"` (`%USERPROFILE%\\miniconda3\\python.exe`, e.g. `/c/Users/<user>/miniconda3/python.exe`). Your shell runs Bash on Windows (use POSIX commands such as `command -v`, `find -L`, and `NODE_PATH=\"$(pwd)/agent/node_modules\"`), and avoid piping commands whose failure matters through `| head` or `| tail`, because pipes can mask non-zero exit codes."
+
 // StaticPrefixEndMarker is the internal insertion slot emitted between the
 // static prefix and volatile context sections by node-services. It is consumed
 // and removed by assembleResolvedInstructions so the model never sees it.
@@ -108,7 +112,11 @@ func daemonStaticGuidesFor(hostAccess, runtimeType, goos string, serviceCommand 
 		guides = append(guides, toolGuide)
 	}
 	if hostEnvironmentGuide != "" {
-		guides = append(guides, hostEnvironmentGuide)
+		if goos == "windows" && runtimeType == "claude" && hostEnvironmentGuide == WindowsHostEnvironmentGuide {
+			guides = append(guides, windowsBashHostEnvironmentGuide)
+		} else {
+			guides = append(guides, hostEnvironmentGuide)
+		}
 	}
 	if webGuide := webToolGuide(runtimeType, apiLink, modelGateway, teamHubCLI); webGuide != "" {
 		guides = append(guides, webGuide)
