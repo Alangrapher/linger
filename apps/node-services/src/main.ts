@@ -131,6 +131,7 @@ const HTTP_ROLES: ReadonlySet<RoleName> = new Set([
 const TEAMHUB_DEPENDENT_ROLES: ReadonlySet<RoleName> = new Set([
   "agent",
   "voice",
+  "channels",
 ]);
 
 function defaultWaitForTeamHub(signal: AbortSignal): Promise<void> {
