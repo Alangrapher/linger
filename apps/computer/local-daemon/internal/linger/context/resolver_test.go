@@ -780,6 +780,20 @@ func TestExecutionResolverPlacesHostEnvironmentGuideInStaticPrefix(t *testing.T)
 	if strings.Contains(withoutGuide.SystemPrompt, WindowsHostEnvironmentGuide) {
 		t.Fatalf("empty HostEnvironmentGuide still emitted WindowsHostEnvironmentGuide: %q", withoutGuide.SystemPrompt)
 	}
+	for _, want := range []string{
+		`$env:USERPROFILE\miniconda3\python.exe`,
+		"find -L",
+		"Get-ChildItem -LiteralPath",
+		"Get-Command",
+		`$env:NODE_PATH`,
+	} {
+		if !strings.Contains(WindowsHostEnvironmentGuide, want) {
+			t.Errorf("WindowsHostEnvironmentGuide missing %q", want)
+		}
+	}
+	if strings.Contains(WindowsHostEnvironmentGuide, "%USERPROFILE%") {
+		t.Errorf("WindowsHostEnvironmentGuide still uses cmd env var %%USERPROFILE%%: %q", WindowsHostEnvironmentGuide)
+	}
 }
 
 type fakeCLICredentialLookup struct{ installed bool }

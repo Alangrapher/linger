@@ -117,6 +117,7 @@ function backendFixture(
   inspectLocalContext?: RunnerContextDebugInspector["inspectLocalContext"],
   readRevision: () => number = () => 7,
   credential?: (input: { runnerRevision: number }) => Promise<void>,
+  platform?: string,
 ) {
   const targets: RunnerOperationTarget[] = [];
   const relay = { register: vi.fn(() => []), rebind: vi.fn(), revoke: vi.fn() };
@@ -126,6 +127,9 @@ function backendFixture(
       requireLocalPlacement: placement,
       ensureReadyLocalAgentRunner: ensureReady,
       readReadyLocalAgentRunnerRevision: readRevision,
+      ...(platform === undefined
+        ? {}
+        : { localComputerPlatform: () => platform }),
       ...(credential ? { ensureAgentCliCredential: credential } : {}),
       ...(inspectLocalContext ? { inspectLocalContext } : {}),
       async startOperation(target) {
@@ -302,6 +306,33 @@ describe("Local Context Runtime backend", () => {
           signal: requestFixture().signal,
         }),
       ).toEqual({ compactInstructions });
+    },
+  );
+
+  it.each([
+    ["win32", { compactInstructions: false, shellDialect: "windows" }],
+    ["windows", { compactInstructions: false, shellDialect: "windows" }],
+    ["darwin", { compactInstructions: false }],
+    ["linux", { compactInstructions: false }],
+  ] as const)(
+    "returns %s platform shell dialect from preflight",
+    async (platform, expected) => {
+      const { backend } = backendFixture(
+        viewContent(FIRST).content,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        platform,
+      );
+      expect(
+        await backend.preflight?.({
+          ref: requestFixture().ref,
+          runtime: requestFixture().runtime,
+          signal: requestFixture().signal,
+        }),
+      ).toEqual(expected);
     },
   );
 
