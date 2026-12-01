@@ -931,7 +931,7 @@ function windowsUnverifiedProcessError(
     const summary = elevated
       .map((entry) => `${entry.name} (PID ${entry.pid})`)
       .join(", ");
-    message = `Native ${primary.name} (PID ${primary.pid}) process identity cannot be verified because its command line is unreadable (likely started by an elevated Administrator launch of Linger); identity record retained. Elevated services still running: ${summary}. Quit Linger, stop those processes in Task Manager or an Administrator terminal (or run Linger once as Administrator and stop its services), then start Linger normally and try again.`;
+    message = `Native ${primary.name} (PID ${primary.pid}) process identity cannot be verified because its command line is unreadable (likely started by an elevated Administrator launch of Linger); identity record retained. Elevated services still running: ${summary}. Quit Linger, stop those processes in Task Manager or an Administrator terminal, then start Linger normally and try again.`;
   } else {
     message = `Native ${first.name} (PID ${first.pid}) process identity cannot be verified because the live process command line does not match the recorded lease; identity record retained.`;
   }
@@ -977,34 +977,14 @@ export async function assertWindowsRecordedServicesVerifiable(
     if (record) loaded.push({ name, record });
   }
   if (!loaded.length) return;
-  const retriedEmpty = new Set<NativeService>();
-  let inspected = new Map<
-    NativeService,
-    ReturnType<typeof inspectWindowsStopEntry>
-  >();
-  for (;;) {
-    const snapshot = await windowsProcesses();
-    inspected = new Map(
-      loaded.map(({ name, record }) => [
-        name,
-        inspectWindowsStopEntry(snapshot, record.lease, record),
-      ]),
-    );
-    const needsRetry = loaded.filter(
-      ({ name }) =>
-        inspected.get(name)!.unverified?.command === "" &&
-        !retriedEmpty.has(name),
-    );
-    if (!needsRetry.length) break;
-    for (const { name } of needsRetry) retriedEmpty.add(name);
-  }
+  const { inspected } = await readWindowsBatchSnapshot(loaded);
   const unverified: UnverifiedNativeProcess[] = [];
-  for (const { name, record } of loaded) {
-    const entry = inspected.get(name)!.unverified;
+  for (const item of loaded) {
+    const entry = inspected.get(item)!.unverified;
     if (!entry) continue;
     unverified.push({
-      name,
-      pid: record.pid,
+      name: item.name,
+      pid: item.record.pid,
       causeCode: windowsUnverifiedCause(entry),
     });
   }
@@ -1084,13 +1064,13 @@ interface WindowsBatchEntry {
   finishedAt?: number;
 }
 
-async function readWindowsBatchSnapshot(
-  active: readonly (WindowsBatchEntry & { record: Lease })[],
+async function readWindowsBatchSnapshot<T extends { record: Lease }>(
+  active: readonly T[],
 ): Promise<{
   snapshot: WindowsProcess[];
-  inspected: Map<WindowsBatchEntry, ReturnType<typeof inspectWindowsStopEntry>>;
+  inspected: Map<T, ReturnType<typeof inspectWindowsStopEntry>>;
 }> {
-  const retriedEmpty = new Set<WindowsBatchEntry>();
+  const retriedEmpty = new Set<T>();
   for (;;) {
     const snapshot = await windowsProcesses();
     const inspected = new Map(
@@ -1220,9 +1200,8 @@ async function stopWindowsBatch(
       // Truncate at the first service that fails identity verification so
       // earlier services finish and the error surfaces at that service; on
       // Pass 1 this leaves it and all downstream services untouched.
-      for (let index = 0; index < limit; index++) {
-        const entry = entries[index]!;
-        if (entry.done || !entry.record) continue;
+      for (let activeIndex = 0; activeIndex < active.length; activeIndex++) {
+        const entry = active[activeIndex]!;
         const result = inspected.get(entry)!;
         if (result.unverified) {
           const firstCause = windowsUnverifiedCause(result.unverified);
@@ -1230,9 +1209,7 @@ async function stopWindowsBatch(
             { name: entry.name, pid: entry.record.pid, causeCode: firstCause },
           ];
           if (firstCause === NATIVE_PROCESS_IDENTITY_ELEVATED) {
-            for (let nextIndex = index + 1; nextIndex < limit; nextIndex++) {
-              const other = entries[nextIndex]!;
-              if (other.done || !other.record) continue;
+            for (const other of active.slice(activeIndex + 1)) {
               const otherResult = inspected.get(other);
               if (otherResult?.unverified?.command === "") {
                 blocked.push({
@@ -1245,17 +1222,16 @@ async function stopWindowsBatch(
           }
           entry.error = windowsUnverifiedProcessError(blocked);
           entry.finishedAt = Date.now();
-          limit = index;
+          limit = entries.indexOf(entry);
           break;
         }
       }
 
       const cleared: Array<WindowsBatchEntry & { record: Lease }> = [];
-      for (const entry of entries.slice(0, limit)) {
-        if (entry.done || !entry.record) continue;
+      for (const entry of active) {
+        if (entries.indexOf(entry) >= limit) break;
         const result = inspected.get(entry)!;
-        if (!result.tree.length)
-          cleared.push(entry as WindowsBatchEntry & { record: Lease });
+        if (!result.tree.length) cleared.push(entry);
       }
 
       if (cleared.length) {

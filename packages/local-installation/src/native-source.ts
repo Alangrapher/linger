@@ -48,7 +48,6 @@ import {
 } from "./region.js";
 import { prepareNativeDatabase } from "./native-database.js";
 import {
-  assertWindowsRecordedServicesVerifiable,
   inspectNativeListeners,
   inspectNativeProcess,
   inspectNativeProcesses,
@@ -1093,9 +1092,6 @@ async function runNativeSource(
       emit({ kind: "log", stage, message });
     const current = instance;
     return await withInstanceLock(current, async () => {
-      // Fail fast on Windows before downloading or preparing runtimes when an
-      // earlier elevated launch left live services this launch cannot verify.
-      await assertWindowsRecordedServicesVerifiable(current.root);
       const home = path.resolve(current.root, "../..");
       const explicitLocal =
         options.setupChoice === "local-models" ||

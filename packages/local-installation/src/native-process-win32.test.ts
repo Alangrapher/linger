@@ -926,6 +926,7 @@ test("stopNativeProcesses reports all elevated services together when unreadable
   for (const [name, pid] of entries) {
     expect(message).toContain(`${name} (PID ${pid})`);
   }
+  expect(message).not.toMatch(/run Linger once as Administrator/i);
   expect(host.ended).toEqual([]);
   expect(taskkill.calls).toEqual([]);
 });
