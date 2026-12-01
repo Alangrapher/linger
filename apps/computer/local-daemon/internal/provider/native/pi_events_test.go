@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -1148,6 +1149,159 @@ func TestPiCompactionFailureStatusHandoff(t *testing.T) {
 		outcome := turn.outcomeFor(now, status, failure)
 		if outcome.FailureCode != "" || !outcome.Diagnostics.empty() {
 			t.Fatalf("outcome = FailureCode=%q Diagnostics=%+v, want empty", outcome.FailureCode, outcome.Diagnostics)
+		}
+	})
+}
+
+func TestPiEventsThinkingTruncationAndLoopGuard(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+
+	t.Run("pure_thinking_length_hitting_max_tokens_classifies_as_thinking_truncated", func(t *testing.T) {
+		turn := newTestPiTurn(t)
+		turn.observeProviderRequest(`{"requestMaxTokens":16384,"modelMaxTokens":16384,"contextWindow":65536}`)
+		turn.apply(piAssistantEndFrameWithUsage(
+			t,
+			"length",
+			"",
+			[]any{map[string]any{"type": "thinking", "thinking": "long repeated reasoning"}},
+			28385,
+			16384,
+			0,
+			0,
+		), now)
+		if !turn.lengthTruncated || turn.failureCode != "thinking_truncated" || turn.diagnostics.Code != "thinkingTokenLimitExceeded" {
+			t.Fatalf("got truncated=%v code=%q diag=%+v", turn.lengthTruncated, turn.failureCode, turn.diagnostics)
+		}
+		outcome := turn.outcomeFor(now, statusFailed, turn.failure)
+		if outcome.FailureCode != "thinking_truncated" || outcome.Diagnostics.Code != "thinkingTokenLimitExceeded" {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+
+	t.Run("clamped_context_overflow_with_thinking_only_stays_context_too_long", func(t *testing.T) {
+		turn := newTestPiTurn(t)
+		turn.observeProviderRequest(`{"requestMaxTokens":1,"modelMaxTokens":16384,"contextWindow":65536}`)
+		turn.apply(piAssistantEndFrameWithUsage(
+			t,
+			"length",
+			"",
+			[]any{map[string]any{"type": "thinking", "thinking": "brief thought"}},
+			62000,
+			1,
+			0,
+			0,
+		), now)
+		if turn.failureCode != "context_too_long" || turn.diagnostics.Code != "contextWindowExceeded" {
+			t.Fatalf("clamped thinking-only turn = code=%q diag=%+v, want context_too_long", turn.failureCode, turn.diagnostics)
+		}
+	})
+
+	t.Run("visible_text_or_tool_call_hitting_max_tokens_is_not_thinking_truncated", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			content []any
+		}{
+			{
+				name: "text_present",
+				content: []any{
+					map[string]any{"type": "thinking", "thinking": "reasoning"},
+					map[string]any{"type": "text", "text": "partial code output"},
+				},
+			},
+			{
+				name: "tool_call_present",
+				content: []any{
+					map[string]any{"type": "thinking", "thinking": "reasoning"},
+					map[string]any{"type": "toolCall", "id": "call-1", "name": "write", "arguments": map[string]any{}},
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				turn := newTestPiTurn(t)
+				turn.observeProviderRequest(`{"requestMaxTokens":16384,"modelMaxTokens":16384,"contextWindow":65536}`)
+				turn.apply(piAssistantEndFrameWithUsage(t, "length", "", tc.content, 4000, 16384, 0, 0), now)
+				if turn.failureCode != "" || !turn.diagnostics.empty() {
+					t.Fatalf("non-thinking-only length stop misclassified: code=%q diag=%+v", turn.failureCode, turn.diagnostics)
+				}
+			})
+		}
+	})
+
+	t.Run("watchdog_abort_for_retry_suppresses_intermediate_settle_and_completes_cleanly", func(t *testing.T) {
+		turn := newTestPiTurn(t)
+		turn.oneShot = true
+		turn.observeThinkingGuard(`{"state":"retrying","reason":"thinking_repetition_loop","mode":"abort","repeatCount":6,"patternChars":181,"thinkingChars":1100}`)
+		turn.apply(piAssistantEndFrame(t, "aborted", "Request was aborted", []any{map[string]any{"type": "thinking", "thinking": "loop"}}, 300), now)
+		turn.apply(piEventFrame{Type: "agent_settled", Aborted: true}, now)
+		select {
+		case <-turn.settledCh():
+			t.Fatal("intermediate aborted agent_settled closed turn.settled while thinking recovery was pending")
+		default:
+		}
+		if turn.aborted || turn.failure != "" || !turn.thinkingRecoveryLaunching {
+			t.Fatalf("unexpected state after intermediate settle: aborted=%v failure=%q launching=%v", turn.aborted, turn.failure, turn.thinkingRecoveryLaunching)
+		}
+		turn.apply(piEventFrame{Type: "agent_start"}, now)
+		if turn.thinkingRecoveryLaunching {
+			t.Fatal("agent_start did not clear thinkingRecoveryLaunching")
+		}
+		turn.apply(piAssistantEndFrame(t, "stop", "", []any{map[string]any{"type": "text", "text": "Recovered answer"}}, 24), now)
+		turn.apply(piEventFrame{Type: "agent_settled", Aborted: false}, now)
+		select {
+		case <-turn.settledCh():
+		default:
+			t.Fatal("final agent_settled did not close turn.settled")
+		}
+		status, failure := turn.settledStatus(false)
+		if status != statusCompleted || failure != "" || turn.output != "Recovered answer" {
+			t.Fatalf("settledStatus = (%q, %q), output = %q", status, failure, turn.output)
+		}
+	})
+
+	t.Run("watchdog_exhausted_abort_fails_with_thinking_truncated_not_aborted", func(t *testing.T) {
+		turn := newTestPiTurn(t)
+		turn.observeThinkingGuard(`{"state":"exhausted","reason":"thinking_repetition_loop","mode":"abort","repeatCount":6,"patternChars":181,"thinkingChars":1100}`)
+		turn.apply(piAssistantEndFrame(t, "aborted", "Request was aborted", []any{map[string]any{"type": "thinking", "thinking": "loop"}}, 300), now)
+		turn.apply(piEventFrame{Type: "agent_settled", Aborted: true}, now)
+		status, failure := turn.settledStatus(false)
+		if status != statusFailed || failure != "Pi assistant stopped after repeating thinking loop" {
+			t.Fatalf("settledStatus = (%q, %q), want statusFailed", status, failure)
+		}
+		outcome := turn.outcomeFor(now, status, failure)
+		if outcome.FailureCode != "thinking_truncated" || outcome.Diagnostics.Code != "thinkingRepetitionLoop" {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+
+	t.Run("extension_error_while_launching_recovery_fails_without_hanging", func(t *testing.T) {
+		turn := newTestPiTurn(t)
+		turn.observeThinkingGuard(`{"state":"retrying","reason":"thinking_repetition_loop","mode":"abort"}`)
+		turn.apply(piEventFrame{Type: "agent_settled", Aborted: true}, now)
+		turn.apply(piEventFrame{Type: "extension_error", Event: "send_message", Error: "session busy"}, now)
+		select {
+		case <-turn.settledCh():
+		default:
+			t.Fatal("extension_error during recovery launch did not settle turn")
+		}
+		status, failure := turn.settledStatus(false)
+		if status != statusFailed || !strings.Contains(failure, "session busy") {
+			t.Fatalf("settledStatus = (%q, %q)", status, failure)
+		}
+		outcome := turn.outcomeFor(now, status, failure)
+		if outcome.FailureCode != "thinking_truncated" || outcome.Diagnostics.Code != "thinkingRepetitionLoop" {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+
+	t.Run("exhausted_length_telemetry_upgrades_unknown_max_tokens_length_turn", func(t *testing.T) {
+		turn := newTestPiTurn(t)
+		turn.apply(piAssistantEndFrame(t, "length", "", []any{map[string]any{"type": "thinking", "thinking": "partial"}}, 16), now)
+		if turn.failureCode != "" {
+			t.Fatalf("precondition failed: failureCode=%q", turn.failureCode)
+		}
+		turn.observeThinkingGuard(`{"state":"exhausted","reason":"thinking_truncated","mode":"length"}`)
+		if turn.failureCode != "thinking_truncated" || turn.diagnostics.Code != "thinkingTokenLimitExceeded" {
+			t.Fatalf("after exhausted telemetry: code=%q diag=%+v", turn.failureCode, turn.diagnostics)
 		}
 	})
 }

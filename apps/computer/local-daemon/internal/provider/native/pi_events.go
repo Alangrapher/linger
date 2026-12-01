@@ -32,6 +32,8 @@ type piEventFrame struct {
 	Reason       string          `json:"reason"`
 	WillRetry    bool            `json:"willRetry"`
 	ErrorMessage string          `json:"errorMessage"`
+	Event        string          `json:"event"`
+	Error        string          `json:"error"`
 }
 
 type piWireDiagnostic struct {
@@ -111,6 +113,7 @@ func (t *piTurn) apply(event piEventFrame, observed time.Time) {
 	case "agent_start":
 		t.mu.Lock()
 		t.active = true
+		t.thinkingRecoveryLaunching = false
 		first := !t.running
 		t.running = true
 		t.mu.Unlock()
@@ -126,7 +129,14 @@ func (t *piTurn) apply(event piEventFrame, observed time.Time) {
 		t.active = false
 		t.mu.Unlock()
 	case "agent_settled":
+		if t.consumeThinkingRecoverySettle(event.Aborted) {
+			return
+		}
 		t.markSettled(event.Aborted)
+	case "extension_error":
+		if t.failPendingThinkingRecovery(event.Event, event.Error) {
+			t.markSettled(false)
+		}
 	case "message_start":
 		// A steered user message is an input of the next request.
 		if message := piMessageOf(event); message.Role == "user" {
@@ -340,9 +350,16 @@ func (t *piTurn) applyMessageEnd(message piWireMessage, observed time.Time) {
 			t.failureCode = errorFailureCode
 			t.diagnostics = errorDiagnostics
 		case t.aborted:
-			t.failure = message.ErrorMessage
-			if t.failure == "" {
-				t.failure = "Pi assistant message stopped: " + message.StopReason
+			if t.thinkingGuardExhausted && t.thinkingGuardReason == "thinking_repetition_loop" {
+				t.aborted = false
+				t.failure = "Pi assistant stopped after repeating thinking loop"
+				t.failureCode = "thinking_truncated"
+				t.diagnostics = RuntimeFailureDiagnostics{Code: "thinkingRepetitionLoop"}
+			} else {
+				t.failure = message.ErrorMessage
+				if t.failure == "" {
+					t.failure = "Pi assistant message stopped: " + message.StopReason
+				}
 			}
 		case message.StopReason == "length" && !t.prefillOnly:
 			t.lengthTruncated = true
@@ -353,7 +370,15 @@ func (t *piTurn) applyMessageEnd(message piWireMessage, observed time.Time) {
 			if piLengthIndicatesContextOverflow(message, t.contextWindow, t.maxTokens, requestMaxTokens) {
 				t.failureCode = "context_too_long"
 				t.diagnostics.Code = "contextWindowExceeded"
+			} else if piLengthIndicatesThinkingTruncation(message, t.maxTokens, t.thinkingGuardExhausted && t.thinkingGuardReason == "thinking_truncated") {
+				t.failureCode = "thinking_truncated"
+				t.diagnostics.Code = "thinkingTokenLimitExceeded"
 			}
+		default:
+			t.thinkingGuardExhausted = false
+			t.thinkingGuardReason = ""
+			t.thinkingRecoveryPending = false
+			t.thinkingRecoveryLaunching = false
 		}
 	}
 	response := ModelResponse{Model: message.Model}
@@ -396,6 +421,47 @@ func piLengthIndicatesContextOverflow(message piWireMessage, contextWindow, maxT
 		return true
 	}
 	return message.Usage.Output == 0 && (int64(message.Usage.Input)+int64(message.Usage.CacheRead)) >= int64(contextWindow)*99/100
+}
+
+func piLengthIndicatesThinkingTruncation(message piWireMessage, maxTokens int, guardExhausted bool) bool {
+	if !piMessageIsThinkingOnly(message.Content) {
+		return false
+	}
+	if guardExhausted {
+		return true
+	}
+	return maxTokens > 0 && message.Usage != nil && int64(message.Usage.Output) >= int64(maxTokens)
+}
+
+func piMessageIsThinkingOnly(content json.RawMessage) bool {
+	var parts []json.RawMessage
+	if json.Unmarshal(content, &parts) != nil {
+		return false
+	}
+	hasThinking := false
+	for _, raw := range parts {
+		var part struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Thinking string `json:"thinking"`
+		}
+		if json.Unmarshal(raw, &part) != nil {
+			continue
+		}
+		switch part.Type {
+		case "toolCall":
+			return false
+		case "text":
+			if strings.TrimSpace(part.Text) != "" {
+				return false
+			}
+		case "thinking":
+			if strings.TrimSpace(part.Thinking) != "" {
+				hasThinking = true
+			}
+		}
+	}
+	return hasThinking
 }
 
 func piMessageOf(event piEventFrame) piWireMessage {

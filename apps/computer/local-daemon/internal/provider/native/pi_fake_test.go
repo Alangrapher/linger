@@ -338,6 +338,61 @@ func (f *piFakeProcess) act() int {
 	case "model-error":
 		f.assistantEnd("", "error", "Request was aborted")
 		f.send(map[string]any{"type": "agent_settled", "aborted": false})
+	case "thinking-loop-recover":
+		f.send(map[string]any{
+			"type": "extension_ui_request", "id": "guard-1", "method": "setStatus",
+			"statusKey":  piThinkingGuardStatusKey,
+			"statusText": `{"state":"retrying","reason":"thinking_repetition_loop","mode":"abort","repeatCount":6,"patternChars":181,"thinkingChars":1100}`,
+		})
+		f.send(map[string]any{
+			"type": "message_end",
+			"message": map[string]any{
+				"role": "assistant", "model": "fixture/model", "stopReason": "aborted", "errorMessage": "Request was aborted",
+				"content": []any{map[string]any{"type": "thinking", "thinking": "looping thoughts"}},
+				"usage":   map[string]any{"input": 1000, "output": 300, "cacheRead": 0, "cacheWrite": 0},
+			},
+		})
+		f.send(map[string]any{"type": "agent_end"})
+		f.send(map[string]any{"type": "agent_settled", "aborted": true})
+		f.send(map[string]any{"type": "agent_start"})
+		f.finish()
+	case "thinking-loop-exhaust":
+		f.send(map[string]any{
+			"type": "extension_ui_request", "id": "guard-2", "method": "setStatus",
+			"statusKey":  piThinkingGuardStatusKey,
+			"statusText": `{"state":"exhausted","reason":"thinking_repetition_loop","mode":"abort","repeatCount":6,"patternChars":181,"thinkingChars":1100}`,
+		})
+		f.send(map[string]any{
+			"type": "message_end",
+			"message": map[string]any{
+				"role": "assistant", "model": "fixture/model", "stopReason": "aborted", "errorMessage": "Request was aborted",
+				"content": []any{map[string]any{"type": "thinking", "thinking": "still looping"}},
+				"usage":   map[string]any{"input": 1000, "output": 300, "cacheRead": 0, "cacheWrite": 0},
+			},
+		})
+		f.send(map[string]any{"type": "agent_end"})
+		f.send(map[string]any{"type": "agent_settled", "aborted": true})
+	case "thinking-length-exhaust":
+		f.send(map[string]any{
+			"type": "extension_ui_request", "id": "req-1", "method": "setStatus",
+			"statusKey":  piProviderRequestStatusKey,
+			"statusText": `{"requestMaxTokens":16384,"modelMaxTokens":16384,"contextWindow":65536}`,
+		})
+		f.send(map[string]any{
+			"type": "message_end",
+			"message": map[string]any{
+				"role": "assistant", "model": "fixture/model", "stopReason": "length", "errorMessage": "",
+				"content": []any{map[string]any{"type": "thinking", "thinking": "thinking hit maxTokens"}},
+				"usage":   map[string]any{"input": 28385, "output": 16384, "cacheRead": 0, "cacheWrite": 0},
+			},
+		})
+		f.send(map[string]any{
+			"type": "extension_ui_request", "id": "guard-3", "method": "setStatus",
+			"statusKey":  piThinkingGuardStatusKey,
+			"statusText": `{"state":"exhausted","reason":"thinking_truncated","mode":"length"}`,
+		})
+		f.send(map[string]any{"type": "agent_end"})
+		f.send(map[string]any{"type": "agent_settled", "aborted": false})
 	case "model-error-diagnostics":
 		f.assistantEndWithDiagnostics("", "error", "Quota exceeded", []any{
 			map[string]any{

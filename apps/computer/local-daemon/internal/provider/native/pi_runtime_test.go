@@ -1696,3 +1696,29 @@ func TestPiMinimalSkillsThresholdMatchesNode(t *testing.T) {
 		t.Fatalf("Node threshold = %d, Daemon piMinimalSkillsMaxContextWindow = %d", got, piMinimalSkillsMaxContextWindow)
 	}
 }
+
+func TestPiRuntimeThinkingGuardRecoveryAndFailure(t *testing.T) {
+	t.Run("recovers_across_intermediate_aborted_settle", func(t *testing.T) {
+		h := piNewHarness(t, "thinking-loop-recover", nil)
+		_, outcome := piCollect(t, h.start(t.Context(), "go", RunSpec{AssignSessionID: "thinking-recover"}))
+		if outcome.Status != statusCompleted || outcome.Output != "done" || outcome.FailureCode != "" {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+
+	t.Run("exhausted_repetition_abort_reports_failed_thinking_truncated", func(t *testing.T) {
+		h := piNewHarness(t, "thinking-loop-exhaust", nil)
+		_, outcome := piCollect(t, h.start(t.Context(), "go", RunSpec{AssignSessionID: "thinking-exhaust"}))
+		if outcome.Status != statusFailed || outcome.FailureCode != "thinking_truncated" || outcome.Diagnostics.Code != "thinkingRepetitionLoop" {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+
+	t.Run("exhausted_pure_thinking_length_reports_failed_thinking_truncated", func(t *testing.T) {
+		h := piNewHarness(t, "thinking-length-exhaust", nil)
+		_, outcome := piCollect(t, h.start(t.Context(), "go", RunSpec{AssignSessionID: "thinking-length-exhaust"}))
+		if outcome.Status != statusFailed || outcome.FailureCode != "thinking_truncated" || outcome.Diagnostics.Code != "thinkingTokenLimitExceeded" {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+}
