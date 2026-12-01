@@ -548,7 +548,6 @@ function ChannelRoomLink({
   tenantId: string;
   working: boolean;
 }) {
-  const t = useT();
   const [hovered, setHovered] = useState(false);
   return (
     <Link
@@ -570,11 +569,11 @@ function ChannelRoomLink({
       />
       <span className="min-w-0 flex-1 px-1">
         <RoomRowTitle pinned={false}>{displayName}</RoomRowTitle>
-        <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
-          {room.latest_message
-            ? markdownPlainText(room.latest_message.raw_message)
-            : t(roomListMessages.noMessages)}
-        </span>
+        {room.latest_message ? (
+          <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
+            {markdownPlainText(room.latest_message.raw_message)}
+          </span>
+        ) : null}
       </span>
       <RoomRowStatus failed={failed} room={room} working={working} />
     </Link>
