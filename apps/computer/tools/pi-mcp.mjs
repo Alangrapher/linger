@@ -2603,7 +2603,7 @@ function isCleanAgentEndReply(messages) {
  */
 export function registerCompactionGuard(
   pi,
-  { compactFn = compact, sleepFn, retryDelayMs } = {},
+  { compactFn = compact, sleepFn, retryDelayMs, onCompactionFailure } = {},
 ) {
   if (typeof pi?.on !== "function") {
     return false;
@@ -2616,6 +2616,7 @@ export function registerCompactionGuard(
     runPhase = "idle";
     pendingPreRunOverflow = null;
     lastAgentEndCleanReply = false;
+    onCompactionFailure?.(undefined);
     return undefined;
   });
 
@@ -2623,6 +2624,7 @@ export function registerCompactionGuard(
     runPhase = "idle";
     pendingPreRunOverflow = null;
     lastAgentEndCleanReply = false;
+    onCompactionFailure?.(undefined);
     return undefined;
   });
 
@@ -2813,15 +2815,17 @@ export function registerCompactionGuard(
       if (result.status !== "unexecutable") {
         return { cancel: true };
       }
+      const failurePayload = {
+        code: "context_too_long",
+        status: result.status,
+        reason: event.reason,
+        abortRequested: true,
+        detail: result.detail,
+      };
+      onCompactionFailure?.(failurePayload);
       ctx?.ui?.setStatus?.(
         COMPACTION_FAILURE_STATUS_KEY,
-        JSON.stringify({
-          code: "context_too_long",
-          status: result.status,
-          reason: event.reason,
-          abortRequested: true,
-          detail: result.detail,
-        }),
+        JSON.stringify(failurePayload),
       );
       if (phaseAtStart === "running" || phaseAtStart === "starting") {
         ctx?.abort?.();
@@ -2835,15 +2839,17 @@ export function registerCompactionGuard(
       return { cancel: true };
     }
     if (result.status === "unexecutable" || result.status === "failed") {
+      const failurePayload = {
+        code: "context_too_long",
+        status: result.status,
+        reason: event.reason,
+        abortRequested: false,
+        detail: result.detail,
+      };
+      onCompactionFailure?.(failurePayload);
       ctx?.ui?.setStatus?.(
         COMPACTION_FAILURE_STATUS_KEY,
-        JSON.stringify({
-          code: "context_too_long",
-          status: result.status,
-          reason: event.reason,
-          abortRequested: false,
-          detail: result.detail,
-        }),
+        JSON.stringify(failurePayload),
       );
     }
     return { cancel: true };
@@ -2853,6 +2859,7 @@ export function registerCompactionGuard(
     runPhase = "starting";
     lastAgentEndCleanReply = false;
     if (!pendingPreRunOverflow) {
+      onCompactionFailure?.(undefined);
       return undefined;
     }
     pendingPreRunOverflow = null;
@@ -2906,7 +2913,10 @@ function findTrailingAssistantEntry(contextEntries) {
  * Registers the streaming thinking-repetition watchdog and bounded single-retry
  * thinking recovery for pure-thinking truncation or repetition loops.
  */
-export function registerThinkingGuard(pi, { getLastProviderRequestMeta } = {}) {
+export function registerThinkingGuard(
+  pi,
+  { getLastProviderRequestMeta, hasUnexecutableCompactionFailure } = {},
+) {
   if (typeof pi?.on !== "function") {
     return false;
   }
@@ -3044,15 +3054,19 @@ export function registerThinkingGuard(pi, { getLastProviderRequestMeta } = {}) {
     }
     watchdogAbortedCurrentMessage = true;
     watchdogMatch = match;
+    // Defer "retrying" until turn_end arms post-abort recovery so the Daemon
+    // never suppresses agent_settled if Pi skips turn_end on a failed run.
     const canRetry = !recoveryAttempted && typeof pi.sendMessage === "function";
-    emitGuardStatus(ctx, {
-      state: canRetry ? "retrying" : "exhausted",
-      reason: "thinking_repetition_loop",
-      mode: "abort",
-      repeatCount: match.repeatCount,
-      patternChars: match.patternChars,
-      thinkingChars: match.thinkingChars,
-    });
+    if (!canRetry) {
+      emitGuardStatus(ctx, {
+        state: "exhausted",
+        reason: "thinking_repetition_loop",
+        mode: "abort",
+        repeatCount: match.repeatCount,
+        patternChars: match.patternChars,
+        thinkingChars: match.thinkingChars,
+      });
+    }
     ctx?.abort?.();
   });
 
@@ -3064,17 +3078,50 @@ export function registerThinkingGuard(pi, { getLastProviderRequestMeta } = {}) {
     watchdogAbortedCurrentMessage = false;
     watchdogMatch = undefined;
     const entries = [...(event?.entries ?? [])];
+    // When ctx.abort() races a queued toolUse completion, Pi persists aborted
+    // toolResult entries alongside the assistant message; omit both so the
+    // recovery request never replays unpaired toolResult entries.
+    const existingOmitted = new Set(
+      entries
+        .filter(
+          (entry) =>
+            entry?.type === "context_edit" &&
+            entry?.replacement === null &&
+            typeof entry?.targetId === "string",
+        )
+        .map((entry) => entry.targetId),
+    );
+    const omitIds = new Set();
     if (
       typeof event?.messageEntryId === "string" &&
       event.messageEntryId.length > 0
     ) {
-      entries.push({
-        type: "context_edit",
-        targetId: event.messageEntryId,
-        replacement: null,
-      });
+      omitIds.add(event.messageEntryId);
     }
-    if (!recoveryAttempted && typeof pi.sendMessage === "function") {
+    if (Array.isArray(event?.toolResultEntryIds)) {
+      for (const toolResultEntryId of event.toolResultEntryIds) {
+        if (
+          typeof toolResultEntryId === "string" &&
+          toolResultEntryId.length > 0
+        ) {
+          omitIds.add(toolResultEntryId);
+        }
+      }
+    }
+    for (const targetId of omitIds) {
+      if (!existingOmitted.has(targetId)) {
+        entries.push({
+          type: "context_edit",
+          targetId,
+          replacement: null,
+        });
+      }
+    }
+    if (
+      !recoveryAttempted &&
+      !hasUnexecutableCompactionFailure?.() &&
+      typeof pi.sendMessage === "function"
+    ) {
       recoveryAttempted = true;
       const levels = downgradeThinkingLevel(ctx?.model);
       pendingPostAbortRecovery = true;
@@ -3116,6 +3163,9 @@ export function registerThinkingGuard(pi, { getLastProviderRequestMeta } = {}) {
   });
 
   pi.on("agent_before_settle", (event, ctx) => {
+    if (hasUnexecutableCompactionFailure?.()) {
+      return undefined;
+    }
     const trailing = findTrailingAssistantEntry(event?.context?.contextEntries);
     if (!trailing) {
       return undefined;
@@ -3208,13 +3258,20 @@ export default async function managedExtension(pi) {
       lastProviderRequestMeta = meta;
     },
   });
-  registerCompactionGuard(pi);
+  let lastCompactionFailure;
+  registerCompactionGuard(pi, {
+    onCompactionFailure: (failure) => {
+      lastCompactionFailure = failure;
+    },
+  });
   const strataPinConfig = parseStrataPinConfig(strataPinEnvRaw);
   if (strataPinConfig) {
     registerStrataPinHooks(pi, strataPinConfig);
   } else {
     registerThinkingGuard(pi, {
       getLastProviderRequestMeta: () => lastProviderRequestMeta,
+      hasUnexecutableCompactionFailure: () =>
+        lastCompactionFailure?.status === "unexecutable",
     });
   }
   const failureLoop = createFailureLoopTracker();

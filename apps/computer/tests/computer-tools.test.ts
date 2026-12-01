@@ -5099,9 +5099,10 @@ it("cleans broken thinking entries, retries once at a lower level, restores leve
     ),
   ).toBeUndefined();
 
-  // 4) Streaming thinking repetition loop triggers abort, cleans in turn_end, retries via agent_settled, and restores level on external cancel.
+  // 4) Streaming thinking repetition loop defers "retrying" until turn_end, cleans in turn_end, retries via agent_settled, and restores level on external cancel.
   handlers.get("before_agent_start")!({ messageType: "user" }, ctx);
   handlers.get("message_start")!({ message: { role: "assistant" } }, ctx);
+  const statusesBeforeWatchdog = statuses.length;
   const loopUnit =
     "Checking every single detail of the lantern reflections and floating cherry blossom petals around the courtyard again. ";
   for (let i = 0; i < 8; i += 1) {
@@ -5114,6 +5115,8 @@ it("cleans broken thinking entries, retries once at a lower level, restores leve
     );
   }
   expect(abortCalls).toBe(1);
+  // message_update must not emit "retrying" before turn_end arms recovery.
+  expect(statuses).toHaveLength(statusesBeforeWatchdog);
   const turnEndResult = handlers.get("turn_end")!(
     {
       entries: [],
@@ -5127,6 +5130,17 @@ it("cleans broken thinking entries, retries once at a lower level, restores leve
       { type: "context_edit", targetId: "entry-abort-1", replacement: null },
     ],
     continue: false,
+  });
+  expect(statuses).toHaveLength(statusesBeforeWatchdog + 1);
+  expect(statuses.at(-1)).toEqual({
+    key: THINKING_GUARD_STATUS_KEY,
+    parsed: expect.objectContaining({
+      state: "retrying",
+      reason: "thinking_repetition_loop",
+      mode: "abort",
+      fromThinkingLevel: "high",
+      toThinkingLevel: "medium",
+    }),
   });
   expect(thinkingLevel).toBe("medium");
   handlers.get("agent_settled")!({ aborted: true }, ctx);
@@ -5173,6 +5187,231 @@ it("cleans broken thinking entries, retries once at a lower level, restores leve
     );
   }
   expect(abortCalls).toBe(0);
+
+  // 6) Raced toolUse completion omits both assistant messageEntryId and deduplicated toolResultEntryIds.
+  abortCalls = 0;
+  handlers.get("before_agent_start")!({ messageType: "user" }, ctx);
+  handlers.get("message_start")!({ message: { role: "assistant" } }, ctx);
+  for (let i = 0; i < 8; i += 1) {
+    handlers.get("message_update")!(
+      {
+        message: { role: "assistant" },
+        assistantMessageEvent: { type: "thinking_delta", delta: loopUnit },
+      },
+      ctx,
+    );
+  }
+  expect(abortCalls).toBe(1);
+  const racedToolUseTurnEnd = handlers.get("turn_end")!(
+    {
+      entries: [
+        {
+          type: "context_edit",
+          targetId: "entry-tool-existing",
+          replacement: null,
+        },
+      ],
+      messageEntryId: "entry-tool-assistant",
+      toolResultEntryIds: [
+        "entry-tool-existing",
+        "entry-tool-1",
+        "entry-tool-2",
+        "entry-tool-1",
+        "",
+      ],
+      outcome: "completed",
+    },
+    ctx,
+  ) as { entries: Array<Record<string, unknown>>; continue: boolean };
+  expect(racedToolUseTurnEnd).toEqual({
+    entries: [
+      {
+        type: "context_edit",
+        targetId: "entry-tool-existing",
+        replacement: null,
+      },
+      {
+        type: "context_edit",
+        targetId: "entry-tool-assistant",
+        replacement: null,
+      },
+      { type: "context_edit", targetId: "entry-tool-1", replacement: null },
+      { type: "context_edit", targetId: "entry-tool-2", replacement: null },
+    ],
+    continue: false,
+  });
+  handlers.get("agent_settled")!({ aborted: false }, ctx);
+  expect(thinkingLevel).toBe("high");
+
+  // 7) If Pi skips turn_end after a retryable watchdog abort, no "retrying" status is emitted and agent_settled does not sendMessage.
+  abortCalls = 0;
+  const statusesBeforeSkippedTurnEnd = statuses.length;
+  const sentBeforeSkippedTurnEnd = sentMessages.length;
+  handlers.get("before_agent_start")!({ messageType: "user" }, ctx);
+  handlers.get("message_start")!({ message: { role: "assistant" } }, ctx);
+  for (let i = 0; i < 8; i += 1) {
+    handlers.get("message_update")!(
+      {
+        message: { role: "assistant" },
+        assistantMessageEvent: { type: "thinking_delta", delta: loopUnit },
+      },
+      ctx,
+    );
+  }
+  expect(abortCalls).toBe(1);
+  expect(statuses).toHaveLength(statusesBeforeSkippedTurnEnd);
+  handlers.get("agent_settled")!({ aborted: true }, ctx);
+  expect(sentMessages).toHaveLength(sentBeforeSkippedTurnEnd);
+  expect(thinkingLevel).toBe("high");
+});
+
+it("yields thinking-guard recovery when compaction guard already flagged unexecutable overflow", async () => {
+  const entry = new URL("../tools/pi-mcp.mjs", import.meta.url).href;
+  const { registerCompactionGuard, registerThinkingGuard } = (await import(
+    entry
+  )) as {
+    registerCompactionGuard: (
+      pi: Record<string, unknown>,
+      options?: {
+        onCompactionFailure?: (
+          failure:
+            | {
+                code: string;
+                status: string;
+                reason: string;
+                abortRequested: boolean;
+                detail: string;
+              }
+            | undefined,
+        ) => void;
+      },
+    ) => boolean;
+    registerThinkingGuard: (
+      pi: Record<string, unknown>,
+      options?: {
+        getLastProviderRequestMeta?: () => Record<string, number> | undefined;
+        hasUnexecutableCompactionFailure?: () => boolean;
+      },
+    ) => boolean;
+  };
+
+  const listeners = new Map<
+    string,
+    Array<(event: unknown, ctx: unknown) => unknown>
+  >();
+  let thinkingLevel = "high";
+  const statuses: Array<{ key: string; parsed: Record<string, unknown> }> = [];
+  const pi = {
+    on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => {
+      const list = listeners.get(name) ?? [];
+      list.push(fn);
+      listeners.set(name, list);
+    },
+    getThinkingLevel: () => thinkingLevel,
+    setThinkingLevel: (level: string) => {
+      thinkingLevel = level;
+    },
+    sendMessage: () => {},
+  };
+  let lastCompactionFailure:
+    | { status?: string; code?: string; abortRequested?: boolean }
+    | undefined;
+  registerCompactionGuard(pi, {
+    onCompactionFailure: (failure) => {
+      lastCompactionFailure = failure;
+    },
+  });
+  registerThinkingGuard(pi, {
+    hasUnexecutableCompactionFailure: () =>
+      lastCompactionFailure?.status === "unexecutable",
+  });
+
+  const emit = async (name: string, event: unknown, ctx: unknown) => {
+    let lastResult: unknown;
+    for (const fn of listeners.get(name) ?? []) {
+      const result = await fn(event, ctx);
+      if (result !== undefined) {
+        lastResult = result;
+      }
+    }
+    return lastResult;
+  };
+
+  const ctx = {
+    model: {
+      provider: "openai",
+      id: "test-model",
+      api: "openai-completions",
+      reasoning: true,
+      contextWindow: 12000,
+      maxTokens: 4096,
+    },
+    thinkingLevel: "high",
+    modelRegistry: { streamSimple: async () => ({}) },
+    ui: {
+      setStatus: (key: string, text: string) => {
+        statuses.push({
+          key,
+          parsed: JSON.parse(text) as Record<string, unknown>,
+        });
+      },
+    },
+    abort: () => {},
+  };
+
+  await emit("before_agent_start", { messageType: "user" }, ctx);
+  await emit("agent_start", {}, ctx);
+  const lengthMsg = {
+    role: "assistant",
+    stopReason: "length",
+    usage: { input: 2000, output: 1000, cacheRead: 0, cacheWrite: 0 },
+    content: [{ type: "thinking", thinking: "truncated thoughts" }],
+  };
+  await emit("agent_end", { messages: [lengthMsg] }, ctx);
+
+  // Oversized post-run overflow compaction triggers Tier-3 unexecutable status.
+  const compactResult = await emit(
+    "session_before_compact",
+    {
+      reason: "overflow",
+      preparation: {
+        messagesToSummarize: [
+          {
+            role: "user",
+            content: [{ type: "text", text: "x".repeat(60_000) }],
+          },
+        ],
+        turnPrefixMessages: [],
+      },
+      branchEntries: [],
+    },
+    ctx,
+  );
+  expect(compactResult).toEqual({ cancel: true });
+  expect(lastCompactionFailure?.status).toBe("unexecutable");
+
+  // agent_before_settle must NOT retry the length message once compaction is unexecutable.
+  const beforeSettleResult = await emit(
+    "agent_before_settle",
+    {
+      entries: [],
+      continue: false,
+      outcome: "completed",
+      context: {
+        contextEntries: [
+          { sourceEntry: { id: "entry-overflow-1" }, messages: [lengthMsg] },
+        ],
+      },
+    },
+    ctx,
+  );
+  expect(beforeSettleResult).toBeUndefined();
+  expect(thinkingLevel).toBe("high");
+  expect(statuses.some((s) => s.key === "linger.thinking_guard")).toBe(false);
+
+  // Settling clears the compaction failure flag so the next user turn recovers normally.
+  await emit("agent_settled", { aborted: false }, ctx);
+  expect(lastCompactionFailure).toBeUndefined();
 });
 
 it("recovers from pure-thinking length truncation and streaming repetition loops in real bundled Pi RPC", async () => {
@@ -5185,8 +5424,11 @@ it("recovers from pure-thinking length truncation and streaming repetition loops
     }> = [];
     const loopSentence =
       "Wait, let me double-check the lighting gradient around the floating garden courtyard, lanterns, and water reflection before finalizing the scene geometry and camera preset parameters. ";
-    let scenario: "length_recover" | "loop_recover" | "loop_exhaust" =
-      "length_recover";
+    let scenario:
+      | "length_recover"
+      | "loop_recover"
+      | "loop_exhaust"
+      | "loop_raced_tooluse_recover" = "length_recover";
     let scenarioTurn = 0;
 
     llmServer = createServer((req, res) => {
@@ -5237,6 +5479,69 @@ it("recovers from pure-thinking length truncation and streaming repetition loops
               prompt_tokens: 1200,
               completion_tokens: 4096,
               total_tokens: 5296,
+            },
+          });
+          res.end("data: [DONE]\n\n");
+          return;
+        }
+
+        if (scenario === "loop_raced_tooluse_recover" && scenarioTurn === 1) {
+          // Burst repeating reasoning chunks followed immediately by a tool_calls
+          // completion in one flush so EventStream buffers the done chunk ahead of
+          // ctx.abort(), exercising Pi's aborted toolResult omission path.
+          for (let i = 0; i < 10; i += 1) {
+            sendSse({
+              id: "chatcmpl-raced-tooluse-1",
+              object: "chat.completion.chunk",
+              created: 1,
+              model: "test-reasoner",
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    ...(i === 0 ? { role: "assistant" } : {}),
+                    reasoning_content: loopSentence,
+                  },
+                  finish_reason: null,
+                },
+              ],
+            });
+          }
+          sendSse({
+            id: "chatcmpl-raced-tooluse-1",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "test-reasoner",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_raced_ls",
+                      type: "function",
+                      function: {
+                        name: "ls",
+                        arguments: "{}",
+                      },
+                    },
+                  ],
+                },
+                finish_reason: null,
+              },
+            ],
+          });
+          sendSse({
+            id: "chatcmpl-raced-tooluse-1",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "test-reasoner",
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+            usage: {
+              prompt_tokens: 1200,
+              completion_tokens: 400,
+              total_tokens: 1600,
             },
           });
           res.end("data: [DONE]\n\n");
@@ -5482,10 +5787,23 @@ it("recovers from pure-thinking length truncation and streaming repetition loops
     );
     expect((await getState("s1")).thinkingLevel).toBe("high");
 
+    const countGuardStatuses = () =>
+      parseEvents()
+        .filter(
+          (e) =>
+            e.type === "extension_ui_request" &&
+            e.method === "setStatus" &&
+            e.statusKey === "linger.thinking_guard",
+        )
+        .map(
+          (e) => JSON.parse(String(e.statusText)) as Record<string, unknown>,
+        );
+
     // Scenario 2: streaming thinking_delta loop -> watchdog aborts mid-stream -> single retry at medium -> restores high.
     scenario = "loop_recover";
     scenarioTurn = 0;
     const reqsBeforeLoop = llmRequests.length;
+    const guardCountBeforeLoop = countGuardStatuses().length;
     child.stdin.write(
       JSON.stringify({ id: "p2", type: "prompt", message: "Second task" }) +
         "\n",
@@ -5497,6 +5815,10 @@ it("recovers from pure-thinking length truncation and streaming repetition loops
     expect(llmRequests[reqsBeforeLoop]!.reasoningEffort).toBe("high");
     expect(llmRequests[reqsBeforeLoop + 1]!.reasoningEffort).toBe("medium");
     expect((await getState("s2")).thinkingLevel).toBe("high");
+    const loopStatuses = countGuardStatuses().slice(guardCountBeforeLoop);
+    expect(
+      loopStatuses.filter((s) => s.state === "retrying" && s.mode === "abort"),
+    ).toHaveLength(1);
 
     // Scenario 3: double repetition loop stops after 1 retry (no infinite loop), reports exhausted, and restores high.
     scenario = "loop_exhaust";
@@ -5510,20 +5832,44 @@ it("recovers from pure-thinking length truncation and streaming repetition loops
     expect(settled3.aborted).toBe(true);
     expect(llmRequests).toHaveLength(reqsBeforeExhaust + 2);
     expect((await getState("s3")).thinkingLevel).toBe("high");
-    const guardStatuses = parseEvents()
-      .filter(
-        (e) =>
-          e.type === "extension_ui_request" &&
-          e.method === "setStatus" &&
-          e.statusKey === "linger.thinking_guard",
-      )
-      .map((e) => JSON.parse(String(e.statusText)) as Record<string, unknown>);
+    const guardStatuses = countGuardStatuses();
     expect(
       guardStatuses.some(
         (s) =>
           s.state === "exhausted" && s.reason === "thinking_repetition_loop",
       ),
     ).toBe(true);
+
+    // Scenario 4: watchdog abort racing a queued tool_calls completion omits both
+    // the assistant message and any aborted toolResult before the recovery request.
+    scenario = "loop_raced_tooluse_recover";
+    scenarioTurn = 0;
+    const reqsBeforeRacedToolUse = llmRequests.length;
+    const eventsBeforeRacedToolUse = parseEvents().length;
+    child.stdin.write(
+      JSON.stringify({ id: "p4", type: "prompt", message: "Fourth task" }) +
+        "\n",
+    );
+    const settled4 = await waitForSettled(settledSeen + 2);
+    expect(settled4.aborted).toBe(false);
+    expect(llmRequests).toHaveLength(reqsBeforeRacedToolUse + 2);
+    expect(llmRequests[reqsBeforeRacedToolUse]!.reasoningEffort).toBe("high");
+    expect(llmRequests[reqsBeforeRacedToolUse + 1]!.reasoningEffort).toBe(
+      "medium",
+    );
+    const racedEvents = parseEvents().slice(eventsBeforeRacedToolUse);
+    expect(
+      racedEvents.some(
+        (e) =>
+          e.type === "message_end" &&
+          (e.message as Record<string, unknown> | undefined)?.role ===
+            "toolResult",
+      ),
+    ).toBe(true);
+    const racedRecoveryMessages =
+      llmRequests[reqsBeforeRacedToolUse + 1]!.messages;
+    expect(racedRecoveryMessages.some((m) => m.role === "tool")).toBe(false);
+    expect((await getState("s4")).thinkingLevel).toBe("high");
 
     child.stdin.end();
     await new Promise<void>((resolve) => child.once("exit", () => resolve()));

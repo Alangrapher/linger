@@ -73,6 +73,8 @@ type piTurnState struct {
 	requestMaxTokens          int
 	thinkingRecoveryPending   bool
 	thinkingRecoveryLaunching bool
+	thinkingRecoveryTimer     *time.Timer
+	thinkingRecoveryLaunchSeq uint64
 	thinkingGuardExhausted    bool
 	thinkingGuardReason       string
 	failure                   string
@@ -146,16 +148,24 @@ func (t *piTurn) settledCh() <-chan struct{} {
 func (t *piTurn) markSettled(aborted bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.markSettledLocked(aborted)
+}
+
+func (t *piTurn) markSettledLocked(aborted bool) {
+	t.stopThinkingRecoveryTimerLocked()
+	t.thinkingRecoveryPending = false
+	t.thinkingRecoveryLaunching = false
 	t.active = false
+	if t.settledClosed {
+		return
+	}
 	if aborted && t.failure == "" {
 		t.aborted = true
 		t.failure = "Pi aborted the turn"
 	}
-	if !t.settledClosed {
-		t.settleAborted = aborted
-		t.settledClosed = true
-		close(t.settled)
-	}
+	t.settleAborted = aborted
+	t.settledClosed = true
+	close(t.settled)
 }
 
 // resetForContinuation prepares the turn to wait for a follow-up prompt pass
@@ -163,6 +173,7 @@ func (t *piTurn) markSettled(aborted bool) {
 func (t *piTurn) resetForContinuation() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.stopThinkingRecoveryTimerLocked()
 	t.settled = make(chan struct{})
 	t.settledClosed = false
 	t.compactionAbortRequested = false
@@ -300,7 +311,7 @@ func (t *piTurn) observeCompactionFailure(payload string) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.aborted || (!t.active && t.sawAssistant && t.failure == "") {
+	if t.settledClosed || t.aborted || (!t.active && t.sawAssistant && t.failure == "") {
 		return
 	}
 	if t.lengthTruncated && t.failureCode != "context_too_long" && meta.Status != "unexecutable" {
@@ -308,6 +319,7 @@ func (t *piTurn) observeCompactionFailure(payload string) {
 	}
 	if meta.AbortRequested {
 		t.compactionAbortRequested = true
+		t.thinkingRecoveryPending = false
 	}
 	t.failureCode = "context_too_long"
 	t.diagnostics.Code = "contextWindowExceeded"
@@ -323,14 +335,21 @@ func (t *piTurn) observeThinkingGuard(payload string) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.settledClosed {
+		return
+	}
 	switch meta.State {
 	case "retrying":
+		if t.compactionAbortRequested {
+			return
+		}
 		t.thinkingGuardExhausted = false
 		t.thinkingGuardReason = meta.Reason
 		if meta.Mode == "abort" {
 			t.thinkingRecoveryPending = true
 		}
 	case "exhausted":
+		t.stopThinkingRecoveryTimerLocked()
 		t.thinkingRecoveryPending = false
 		t.thinkingRecoveryLaunching = false
 		t.thinkingGuardExhausted = true
@@ -338,8 +357,70 @@ func (t *piTurn) observeThinkingGuard(payload string) {
 		if meta.Reason == "thinking_truncated" && t.lengthTruncated && t.failureCode == "" {
 			t.failureCode = "thinking_truncated"
 			t.diagnostics.Code = "thinkingTokenLimitExceeded"
+		} else if meta.Reason == "thinking_repetition_loop" && t.failureCode == "" {
+			t.aborted = false
+			if t.failure == "" || !t.lengthTruncated {
+				t.failure = "Pi assistant stopped after repeating thinking loop"
+			}
+			t.failureCode = "thinking_truncated"
+			t.diagnostics = RuntimeFailureDiagnostics{Code: "thinkingRepetitionLoop"}
 		}
 	}
+}
+
+func (t *piTurn) startThinkingRecoveryTimerLocked() {
+	t.stopThinkingRecoveryTimerLocked()
+	budget := piThinkingRecoveryLaunchBudget
+	if budget <= 0 {
+		return
+	}
+	t.thinkingRecoveryLaunchSeq++
+	seq := t.thinkingRecoveryLaunchSeq
+	t.thinkingRecoveryTimer = time.AfterFunc(budget, func() {
+		t.failThinkingRecoveryLaunchTimeout(seq)
+	})
+}
+
+func (t *piTurn) stopThinkingRecoveryTimerLocked() {
+	if t.thinkingRecoveryTimer != nil {
+		t.thinkingRecoveryTimer.Stop()
+		t.thinkingRecoveryTimer = nil
+		t.thinkingRecoveryLaunchSeq++
+	}
+}
+
+func (t *piTurn) pauseThinkingRecoveryTimer() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.thinkingRecoveryLaunching && !t.stopping && !t.settledClosed {
+		t.stopThinkingRecoveryTimerLocked()
+	}
+}
+
+func (t *piTurn) resumeThinkingRecoveryTimer() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.thinkingRecoveryLaunching && !t.stopping && !t.settledClosed {
+		t.startThinkingRecoveryTimerLocked()
+	}
+}
+
+func (t *piTurn) failThinkingRecoveryLaunchTimeout(seq uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.thinkingRecoveryLaunching || t.stopping || t.settledClosed || t.thinkingRecoveryLaunchSeq != seq {
+		return
+	}
+	t.thinkingRecoveryTimer = nil
+	t.aborted = false
+	if t.failure == "" {
+		t.failure = "Pi thinking recovery timed out waiting for agent_start"
+	}
+	if t.failureCode == "" {
+		t.failureCode = "thinking_truncated"
+		t.diagnostics = RuntimeFailureDiagnostics{Code: "thinkingRepetitionLoop"}
+	}
+	t.markSettledLocked(false)
 }
 
 // consumeThinkingRecoverySettle suppresses the intermediate aborted
@@ -348,41 +429,49 @@ func (t *piTurn) observeThinkingGuard(payload string) {
 func (t *piTurn) consumeThinkingRecoverySettle(aborted bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !aborted || !t.thinkingRecoveryPending || t.stopping || t.compactionAbortRequested {
+	if !aborted || !t.thinkingRecoveryPending || t.compactionAbortRequested || t.stopping || t.settledClosed {
 		return false
 	}
 	t.thinkingRecoveryPending = false
 	t.thinkingRecoveryLaunching = true
 	t.aborted = false
+	t.compactionAbortRequested = false
+	t.sawAssistant = false
+	t.output = ""
 	t.failure = ""
 	t.failureCode = ""
 	t.diagnostics = RuntimeFailureDiagnostics{}
 	t.lengthTruncated = false
+	t.startThinkingRecoveryTimerLocked()
 	return true
 }
 
 func (t *piTurn) failPendingThinkingRecovery(eventName, errText string) bool {
-	t.mu.Lock()
-	if !t.thinkingRecoveryLaunching || t.stopping {
-		t.mu.Unlock()
+	// Only a send_message error prevents the recovery turn from starting; hook
+	// errors during run preparation (such as before_agent_start) are non-fatal.
+	if eventName != "send_message" {
 		return false
 	}
-	t.thinkingRecoveryLaunching = false
-	t.thinkingRecoveryPending = false
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.thinkingRecoveryLaunching || t.stopping || t.settledClosed {
+		return false
+	}
 	reason := strings.TrimSpace(errText)
 	if reason == "" {
 		reason = "Pi thinking recovery failed to start"
 	}
-	if eventName != "" && !strings.Contains(reason, eventName) {
+	if !strings.Contains(reason, eventName) {
 		reason = eventName + ": " + reason
 	}
 	t.aborted = false
 	t.failure = reason
 	t.failureCode = "thinking_truncated"
 	t.diagnostics = RuntimeFailureDiagnostics{Code: "thinkingRepetitionLoop"}
-	t.mu.Unlock()
+	t.markSettledLocked(false)
 	return true
 }
+
 // steerRefusal names the turn now bound to the process, if any.
 func (t *piTurn) steerRefusal(expected string) *SteerError {
 	actual := ""
