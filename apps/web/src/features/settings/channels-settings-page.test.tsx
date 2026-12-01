@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -9,7 +10,10 @@ import {
 
 import { ChannelsSettingsPage } from "./channels-settings-page";
 
-function renderPage(api: Record<string, ReturnType<typeof vi.fn>>) {
+function renderPage(
+  api: Record<string, ReturnType<typeof vi.fn>>,
+  initialEntry = "/settings/channels",
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -17,16 +21,18 @@ function renderPage(api: Record<string, ReturnType<typeof vi.fn>>) {
     client: { api },
   } as unknown as TeamHubRuntime;
   return render(
-    <QueryClientProvider client={queryClient}>
-      <TeamHubRuntimeProvider runtime={runtime}>
-        <ChannelsSettingsPage />
-      </TeamHubRuntimeProvider>
-    </QueryClientProvider>,
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <QueryClientProvider client={queryClient}>
+        <TeamHubRuntimeProvider runtime={runtime}>
+          <ChannelsSettingsPage />
+        </TeamHubRuntimeProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
 describe("ChannelsSettingsPage", () => {
-  it("opens the WeChat QR pairing dialog and handles verification code submission", async () => {
+  it("lists WeChat in the directory, opens its detail page, and handles QR pairing", async () => {
     const api = {
       GET: vi.fn(async (path: string) => {
         if (path === "/v0/channels") {
@@ -72,11 +78,16 @@ describe("ChannelsSettingsPage", () => {
 
     renderPage(api);
 
-    const connectSwitch = await screen.findByRole("switch", {
-      name: "Use WeChat",
-    });
-    await waitFor(() => expect(connectSwitch).not.toBeDisabled());
-    fireEvent.click(connectSwitch);
+    // Directory shows WeChat cleanly without inline controls.
+    expect(await screen.findByText("Not connected")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /WeChat/ }));
+
+    const connectBtn = await screen.findByRole("button", { name: "Connect" });
+    await waitFor(() => expect(connectBtn).not.toBeDisabled());
+    expect(screen.queryByRole("switch", { name: "Use WeChat" })).toBeNull();
+    fireEvent.click(connectBtn);
 
     expect(
       await screen.findByRole("img", { name: "WeChat pairing QR code" }),
@@ -89,7 +100,7 @@ describe("ChannelsSettingsPage", () => {
     expect(await screen.findByText("WeChat connected.")).toBeInTheDocument();
   });
 
-  it("displays connected WeChat status and supports pausing, collapsing, and disconnecting", async () => {
+  it("opens connected WeChat detail page, pauses, disconnects, and navigates back", async () => {
     const api = {
       GET: vi.fn(async () => ({
         data: {
@@ -116,25 +127,15 @@ describe("ChannelsSettingsPage", () => {
     renderPage(api);
 
     expect(await screen.findByText("Connected")).toBeInTheDocument();
-    expect(
-      screen.getByText("Linked account: user_1@im.wechat"),
-    ).toBeInTheDocument();
+    expect(screen.queryByText("user_1@im.wechat")).toBeNull();
 
-    // Collapse and re-expand the configuration drawer.
-    const expandBtn = screen.getByRole("button", {
-      name: "Toggle WeChat settings",
-    });
-    expect(expandBtn).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(expandBtn);
-    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Linked account: user_1@im.wechat")).toBeNull();
-    fireEvent.click(expandBtn);
-    expect(
-      screen.getByText("Linked account: user_1@im.wechat"),
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /WeChat/ }));
+
+    expect(screen.getByText("Account ID")).toBeInTheDocument();
+    expect(screen.getByText("user_1@im.wechat")).toBeInTheDocument();
 
     const wechatSwitch = screen.getByRole("switch", { name: "Use WeChat" });
-    expect(wechatSwitch).toHaveAttribute("aria-checked", "true");
+    expect(wechatSwitch).toBeChecked();
     fireEvent.click(wechatSwitch);
     await waitFor(() =>
       expect(api.PATCH).toHaveBeenCalledWith("/v0/channels/{provider}", {
@@ -151,9 +152,13 @@ describe("ChannelsSettingsPage", () => {
         params: { path: { provider: "wechat" } },
       }),
     );
+
+    // Back button returns to the Channels directory.
+    fireEvent.click(screen.getByRole("button", { name: "Channels" }));
+    expect(screen.getByRole("list", { name: "Channels" })).toBeInTheDocument();
   });
 
-  it("renders the desktop iMessage card on macOS desktop builds", async () => {
+  it("lists desktop iMessage and opens its dedicated detail page on macOS desktop builds", async () => {
     const win = window as unknown as { lingerDesktop?: unknown };
     const previous = win.lingerDesktop;
     win.lingerDesktop = {
@@ -187,9 +192,13 @@ describe("ChannelsSettingsPage", () => {
     };
     try {
       renderPage(api);
+      const imessageRow = await screen.findByRole("button", {
+        name: /iMessage/,
+      });
+      fireEvent.click(imessageRow);
       expect(
         await screen.findByRole("switch", { name: "Use iMessage" }),
-      ).toHaveAttribute("aria-checked", "true");
+      ).toBeChecked();
       expect(screen.getByText("me@icloud.com")).toBeInTheDocument();
     } finally {
       win.lingerDesktop = previous;

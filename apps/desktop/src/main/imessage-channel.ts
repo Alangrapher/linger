@@ -48,7 +48,7 @@ export { parseNumberedAnswer };
 // Every text the channel sends starts with this. Messages to one's own Apple
 // ID come back as a new inbound row with a new GUID, so the prefix is the
 // only way to tell the channel's own texts from the person's.
-export const OUTBOUND_PREFIX = "\u{1F916} ";
+export const OUTBOUND_PREFIX = "[Linger] ";
 
 export type BridgeState =
   | "starting"

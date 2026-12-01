@@ -293,14 +293,14 @@ describe("IMsgRpc", () => {
     child.onRequest = (r) =>
       r.method === "send" && child.reply(r.id, { ok: true });
     expect(
-      await f.rpc.send({ chatId: 5 }, "🤖 report.md", {
+      await f.rpc.send({ chatId: 5 }, "[Linger] report.md", {
         file: "/tmp/report.md",
       }),
     ).toEqual({ ok: true });
     const sendReq = child.requests.find((r) => r.method === "send")!;
     expect(sendReq.params).toEqual({
       chat_id: 5,
-      text: "🤖 report.md",
+      text: "[Linger] report.md",
       file: "/tmp/report.md",
     });
     await f.rpc.stop();

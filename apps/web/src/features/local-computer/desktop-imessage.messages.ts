@@ -1,59 +1,63 @@
 import { defineMessages } from "@/i18n/messages";
 
-/** Settings › Computers: chatting with Another Me from Messages on this Mac. */
+/** Settings › Channels: chatting with Another Me from Messages on this Mac. */
 export const desktopIMessageMessages = defineMessages("desktopIMessage", {
   label: "iMessage",
-  footer: "Chat with Another Me from Messages on this Mac.",
+  subtitle: "Messages on this Mac",
   useIMessage: "Use iMessage",
-  toggleSettings: "Toggle iMessage settings",
   statusOff: "Off",
   statusAttention: "Needs attention",
 
-  // The bridge's state, under the switch.
+  // Bridge state.
   connecting: "Connecting…",
   connected: "Connected",
-  signedOut: "Sign in to Linger to use iMessage",
-  noAnotherMe: "Another Me is not set up yet",
+  setupNeeded: "Setup needed",
+  signedOut: "Sign in to Linger to use iMessage.",
+  noAnotherMe: "Set up Another Me to use iMessage.",
   otherAccount:
-    "Signed in to a different account. Turn iMessage off and on to use it with this account.",
-  unreachable: "Cannot reach Linger. Trying again…",
-  finishSetup: "Finish setup below",
+    "Signed in to another account. Toggle iMessage off and on to switch.",
+  unreachable: "Cannot reach Linger. Retrying…",
 
   // The person's own handles.
-  handlesLabel: "Your handles",
-  handlesFooter:
-    "The phone numbers and Apple ID emails you message from. Messages from anyone else are ignored.",
-  remove: "Remove",
+  handlesLabel: "Handles",
+  handlesHint: "Only messages from these numbers or Apple IDs are read.",
+  handlesEmptyHint: "Add phone numbers or Apple ID emails you message from.",
+  handlesEmptyModal: "No handles added yet.",
+  manage: "Manage",
+  removeHandle: "Remove {handle}",
   handleInput: "Phone number or email",
   handlePlaceholder: "+1 415 555 0100 or name@icloud.com",
   add: "Add",
-  invalidHandle:
-    "Enter a phone number with its country code (+…) or an email address.",
-  tooManyHandles: "Add at most 10 phone numbers or emails.",
+  invalidHandle: "Enter a phone number with country code (+…) or an email.",
+  tooManyHandles: "At most 10 handles.",
   failed: "Something went wrong. Try again.",
 
-  // The setup checklist.
+  // Setup and permissions rows.
   setup: "Setup",
   component: "iMessage component",
+  componentHint: "Local Messages bridge.",
   installed: "Installed",
   installing: "Installing…",
-  installsWhenOn: "Installs when you turn on iMessage",
-  downloadFailed: "The download failed. Check your network and retry.",
-  checksumMismatch: "The download was damaged. Retry.",
-  extractFailed: "The download could not be unpacked. Retry.",
-  executableMissing: "The download is incomplete. Retry.",
+  notInstalled: "Not installed",
+  downloadFailed: "Download failed. Check your network and retry.",
+  checksumMismatch: "Download damaged. Retry.",
+  extractFailed: "Could not unpack component. Retry.",
+  executableMissing: "Download incomplete. Retry.",
   retry: "Retry",
   fullDisk: "Full Disk Access",
   allowed: "Allowed",
-  messagesNotSetUp: "Open Messages on this Mac once, then check again",
-  fullDiskHint: "Lets Linger read your messages",
+  messagesNotSetUp: "Open Messages on this Mac once, then check again.",
+  fullDiskHint: "Lets Linger read your messages.",
   openSettings: "Open Settings",
   controlMessages: "Control Messages",
-  automationDenied: "Turn on Messages for Linger under Automation",
-  automationHint: "Lets Linger send replies",
+  automationDenied: "Turn on Messages for Linger under Automation.",
+  automationHint: "Lets Linger send replies.",
   allow: "Allow",
-  signedIn: "Signed in to iMessage",
+  signedIn: "iMessage account",
   signedInYes: "Signed in",
-  signedInNo: "Sign in to iMessage in the Messages app",
-  signedInUnknown: "Checked once Linger can control Messages",
+  signedInYesHint: "Signed in via the Messages app.",
+  notSignedIn: "Not signed in",
+  signedInNo: "Sign in to iMessage in the Messages app.",
+  signedInUnknown: "Checked once Linger can control Messages.",
+  pending: "Pending",
 });
