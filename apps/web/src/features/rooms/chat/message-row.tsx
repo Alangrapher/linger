@@ -159,6 +159,8 @@ interface MessageRowProps {
   focused?: boolean;
   /** Keyword the global search matched; shown as selected text while focused. */
   focusHighlight?: string | null;
+  /** Whether the timeline belongs to a Direct Room. */
+  directRoom?: boolean;
   workspaceAgentIds: ReadonlySet<string>;
 }
 
@@ -170,6 +172,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
     return (
       <RoomNoticeRow
         currentActorId={props.currentActorId}
+        directRoom={props.directRoom}
         entering={props.entering}
         message={message}
         onOpenDirectChat={props.onOpenDirectChat}
