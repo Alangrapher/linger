@@ -967,7 +967,7 @@ Gateway and runs Agents. The daemon exits with the app.
   Inbound, rows are handled one
   at a time: only a new (no `type`) one-to-one text or attachment not from me, whose
   sender (or chat identifier) normalizes to a handle and that does not start
-  with the outbound prefix `U+1F916` plus a space, in a chat whose
+  with the outbound prefix `[Linger] `, in a chat whose
   service is iMessage (`chats.get`, cached per chat for the process; SMS,
   another or no service is skipped, a failed lookup retries), becomes the person's
   Message in that Room (`POST /v0/rooms/{id}/message-attachment-uploads` for
