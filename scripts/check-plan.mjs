@@ -128,6 +128,10 @@ export const TARGETS = [
     lane: "fast",
     paths: [
       "scripts/",
+      "README.md",
+      "docs/local-inference.md",
+      "assets/feature-model-autopilot.svg",
+      "assets/feature-model-autopilot.webp",
       ".agents/skills/verify-linger/scripts/",
       "contracts/",
       ".dockerignore",

@@ -273,6 +273,22 @@ describe("local plan", () => {
     ]);
     expect(Object.values(ci([file]))).toEqual(CI_KEYS.map(() => "false"));
   });
+
+  it("runs check-scripts-fast for Model Autopilot chart and tier table files", () => {
+    for (const file of [
+      "README.md",
+      "docs/local-inference.md",
+      "assets/feature-model-autopilot.svg",
+      "assets/feature-model-autopilot.webp",
+    ]) {
+      expect(local([file])).toEqual([
+        "check-repository",
+        "check-docs",
+        "check-scripts-fast",
+      ]);
+      expect(Object.values(ci([file]))).toEqual(CI_KEYS.map(() => "false"));
+    }
+  });
 });
 
 describe("failures select every check", () => {

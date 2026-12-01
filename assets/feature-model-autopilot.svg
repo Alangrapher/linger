@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1992" height="1484" viewBox="0 0 1992 1484" role="img" aria-label="Model Autopilot: the smartest model your machine can run">
+  <defs>
+    <filter id="card-shadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#070d1f" flood-opacity="0.34" />
+    </filter>
+    <linearGradient id="spark-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8b6bff" />
+      <stop offset="100%" stop-color="#6947ff" />
+    </linearGradient>
+
+    <symbol id="icon-flask" viewBox="0 0 24 24">
+      <path d="M9.5 3h5M10.5 3v5.4L5.2 17.7A2.2 2.2 0 0 0 7.1 21h9.8a2.2 2.2 0 0 0 1.9-3.3L13.5 8.4V3" fill="none" stroke="#7c89ac" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M7.6 15.2h8.8" fill="none" stroke="#7c89ac" stroke-width="1.8" stroke-linecap="round" />
+    </symbol>
+
+    <symbol id="icon-laptop" viewBox="0 0 24 24">
+      <rect x="4" y="5" width="16" height="11" rx="2" fill="none" stroke="#7c89ac" stroke-width="1.9" />
+      <path d="M2.5 19h19" fill="none" stroke="#7c89ac" stroke-width="1.9" stroke-linecap="round" />
+    </symbol>
+
+    <symbol id="icon-gauge" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="18" height="18" rx="4.5" fill="none" stroke="#7c89ac" stroke-width="1.8" />
+      <path d="M7.5 15.5a5.5 5.5 0 1 1 9 0" fill="none" stroke="#7c89ac" stroke-width="1.8" stroke-linecap="round" />
+      <path d="M12 13.2l2.8-2.8" fill="none" stroke="#7c89ac" stroke-width="1.8" stroke-linecap="round" />
+      <circle cx="12" cy="13.5" r="1.2" fill="#7c89ac" />
+    </symbol>
+
+    <symbol id="icon-podium" viewBox="0 0 24 24">
+      <path d="M9 12V8.5h6V12M4.5 19.5v-5.5h4.5v5.5M15 19.5v-4h4.5v4M9 19.5V12h6v7.5M3 19.5h18" fill="none" stroke="#7c89ac" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M12 3.2l.8 1.6 1.8.3-1.3 1.2.3 1.8L12 7.2l-1.6.9.3-1.8-1.3-1.2 1.8-.3z" fill="none" stroke="#7c89ac" stroke-width="1.4" stroke-linejoin="round" />
+    </symbol>
+
+    <symbol id="icon-math" viewBox="0 0 24 24">
+      <path d="M6.5 4v6M3.5 7h6M14.5 7h6M4.2 15.2l4.6 4.6M8.8 15.2l-4.6 4.6M14.5 16h6M14.5 19.5h6M12 3v18" fill="none" stroke="#7c89ac" stroke-width="1.8" stroke-linecap="round" />
+    </symbol>
+
+    <symbol id="icon-apple" viewBox="0 0 24 24">
+      <path d="M16.65 12.66c-.03-2.55 2.08-3.78 2.18-3.84-1.19-1.74-3.04-1.97-3.69-2-1.56-.16-3.07.93-3.86.93-.8 0-2.02-.91-3.33-.88-1.71.03-3.3 1-4.18 2.53-1.79 3.1-.46 7.68 1.28 10.19.85 1.23 1.86 2.61 3.19 2.56 1.28-.05 1.77-.83 3.32-.83 1.54 0 1.99.83 3.33.8 1.38-.03 2.25-1.25 3.09-2.48.98-1.42 1.38-2.81 1.4-2.88-.03-.01-2.69-1.03-2.73-4.1zm-2.54-7.55c.71-.86 1.19-2.05 1.06-3.25-1.02.04-2.27.68-3 1.54-.65.75-1.23 1.97-1.08 3.14 1.15.09 2.31-.58 3.02-1.43z" fill="#f4f6fb" />
+    </symbol>
+
+    <symbol id="icon-nvidia" viewBox="0 0 24 24">
+      <path d="M1.8 12.2c2.2-3.9 6-6.2 10.4-6.2 3.3 0 6.2 1.3 8.5 3.6l1.5 1.6-1.6 1.6c-2.3 2.4-5.2 3.8-8.6 3.8-4.3 0-8-2.1-10.2-4.4z" fill="#76b900" fill-opacity="0.18" stroke="#76b900" stroke-width="2" stroke-linejoin="round" />
+      <path d="M6.1 12.1c1.5-2.1 3.7-3.3 6.2-3.3 2.3 0 4.3 1 5.8 2.8-1.5 1.8-3.5 2.9-5.9 2.9-2.5 0-4.6-1-6.1-2.4z" fill="none" stroke="#76b900" stroke-width="1.9" stroke-linejoin="round" />
+      <path d="M9.6 12.1c.7-.9 1.6-1.4 2.7-1.4 1.1 0 2 .5 2.7 1.3-.7.8-1.6 1.3-2.7 1.3-1.1 0-2-.4-2.7-1.2z" fill="#76b900" />
+    </symbol>
+
+    <symbol id="logo-qwen" viewBox="0 0 24 24">
+      <path d="M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z" fill="#082dff" />
+    </symbol>
+
+    <symbol id="logo-qwen-bright" viewBox="0 0 24 24">
+      <rect x="0.5" y="0.5" width="23" height="23" rx="5.5" fill="#f4f6fb" />
+      <g transform="translate(3 3) scale(0.75)">
+        <path d="M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z" fill="#082dff" />
+      </g>
+    </symbol>
+
+    <symbol id="logo-deepseek" viewBox="0 0 24 24">
+      <path d="M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z" fill="#4D6BFE" />
+    </symbol>
+
+    <symbol id="logo-diamond" viewBox="0 0 24 24">
+      <path d="M12 2.5L20 15.8L12 21.5L4 15.8L12 2.5Z" fill="#111827" />
+      <path d="M12 7.2L15.6 14.5L12 17.2L8.4 14.5L12 7.2Z" fill="#ffffff" />
+      <path d="M12 11.1L13.7 14.2L12 15.5L10.3 14.2Z" fill="#111827" />
+    </symbol>
+
+    <symbol id="logo-glm" viewBox="0 0 24 24">
+      <path d="M11.991 23.503a.24.24 0 00-.244.248.24.24 0 00.244.249.24.24 0 00.245-.249.24.24 0 00-.22-.247l-.025-.001zM9.671 5.365a1.697 1.697 0 011.099 2.132l-.071.172-.016.04-.018.054c-.07.16-.104.32-.104.498-.035.71.47 1.279 1.186 1.314h.366c1.309.053 2.338 1.173 2.286 2.523-.052 1.332-1.152 2.38-2.478 2.327h-.174c-.715.018-1.274.64-1.239 1.368 0 .124.018.23.053.337.209.373.54.658.96.8.75.23 1.517-.125 1.9-.782l.018-.035c.402-.64 1.17-.96 1.92-.711.854.284 1.378 1.226 1.099 2.167a1.661 1.661 0 01-2.077 1.102 1.711 1.711 0 01-.907-.711l-.017-.035c-.2-.323-.463-.58-.851-.711l-.056-.018a1.646 1.646 0 00-1.954.746 1.66 1.66 0 01-1.065.764 1.677 1.677 0 01-1.989-1.279c-.209-.906.332-1.83 1.257-2.043a1.51 1.51 0 01.296-.035h.018c.68-.071 1.151-.622 1.116-1.333a1.307 1.307 0 00-.227-.693 2.515 2.515 0 01-.366-1.403 2.39 2.39 0 01.366-1.208c.14-.195.21-.444.227-.693.018-.71-.506-1.261-1.186-1.332l-.07-.018a1.43 1.43 0 01-.299-.07l-.05-.019a1.7 1.7 0 01-1.047-2.114 1.68 1.68 0 012.094-1.101zm-5.575 10.11c.26-.264.639-.367.994-.27.355.096.633.379.728.74.095.362-.007.748-.267 1.013-.402.41-1.053.41-1.455 0a1.062 1.062 0 010-1.482zm14.845-.294c.359-.09.738.024.992.297.254.274.344.665.237 1.025-.107.36-.396.634-.756.718-.551.128-1.1-.22-1.23-.781a1.05 1.05 0 01.757-1.26zm-.064-4.39c.314.32.49.753.49 1.206 0 .452-.176.886-.49 1.206-.315.32-.74.5-1.185.5-.444 0-.87-.18-1.184-.5a1.727 1.727 0 010-2.412 1.654 1.654 0 012.369 0zm-11.243.163c.364.484.447 1.128.218 1.691a1.665 1.665 0 01-2.188.923c-.855-.36-1.26-1.358-.907-2.228a1.68 1.68 0 011.33-1.038c.593-.08 1.183.169 1.547.652zm11.545-4.221c.368 0 .708.2.892.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.892.524c-.568 0-1.03-.47-1.03-1.048 0-.579.462-1.048 1.03-1.048zm-14.358 0c.368 0 .707.2.891.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.891.524c-.569 0-1.03-.47-1.03-1.048 0-.579.461-1.048 1.03-1.048zm10.031-1.475c.925 0 1.675.764 1.675 1.706s-.75 1.705-1.675 1.705-1.674-.763-1.674-1.705c0-.942.75-1.706 1.674-1.706zm-2.626-.684c.362-.082.653-.356.761-.718a1.062 1.062 0 00-.238-1.028 1.017 1.017 0 00-.996-.294c-.547.14-.881.7-.752 1.257.13.558.675.907 1.225.783zm0 16.876c.359-.087.644-.36.75-.72a1.062 1.062 0 00-.237-1.019 1.018 1.018 0 00-.985-.301 1.037 1.037 0 00-.762.717c-.108.361-.017.754.239 1.028.245.263.606.377.953.305l.043-.01z" fill="#3859FF" />
+    </symbol>
+
+    <symbol id="logo-spark" viewBox="0 0 24 24">
+      <path d="M12 1.2l3.3 7.3 7.5 3.5-7.5 3.5L12 22.8l-3.3-7.3L1.2 12l7.5-3.5z" fill="url(#spark-grad)" />
+      <path d="M5.1 5.1l4.8 1.6-3.2 3.2zM18.9 5.1l-1.6 4.8-3.2-3.2zM18.9 18.9l-4.8-1.6 3.2-3.2zM5.1 18.9l1.6-4.8 3.2 3.2z" fill="#7c5cff" />
+      <path d="M12 8.7l1 2.3 2.3 1-2.3 1-1 2.3-1-2.3-2.3-1 2.3-1z" fill="#ffffff" />
+    </symbol>
+
+    <symbol id="logo-thinkingmachines" viewBox="0 0 24 24">
+      <rect x="0.5" y="0.5" width="23" height="23" rx="5.5" fill="#f4f6fb" />
+      <text x="12" y="10.2" text-anchor="middle" font-family="'JetBrains Mono', 'Liberation Mono', monospace" font-size="4.5" font-weight="800" letter-spacing="0.15" fill="#111827">THINKING</text>
+      <text x="12" y="16.7" text-anchor="middle" font-family="'JetBrains Mono', 'Liberation Mono', monospace" font-size="4.5" font-weight="800" letter-spacing="0.15" fill="#111827">MACHINES</text>
+    </symbol>
+
+    <symbol id="logo-default" viewBox="0 0 24 24">
+      <path d="M12 3.5L20 8l-8 4.5L4 8z" fill="none" stroke="#8ea5ef" stroke-width="1.8" stroke-linejoin="round" />
+      <path d="M4 12.5L12 17l8-4.5M4 16.5L12 21l8-4.5" fill="none" stroke="#8ea5ef" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+  </defs>
+
+  <!-- Outer card frame -->
+  <rect x="36" y="36" width="1920" height="1412" rx="30" fill="#2f3d62" filter="url(#card-shadow)" />
+
+  <!-- Title and subtitle -->
+  <g id="header">
+    <text x="86" y="140" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="60" font-weight="800" letter-spacing="-0.8" fill="#f4f6fb">Model Autopilot<tspan dx="28" font-size="38" font-weight="600" letter-spacing="0" fill="#c4cde2">The smartest model <tspan fill="#8ea5ef">your machine</tspan> can run</tspan></text>
+  </g>
+
+  <!-- Top section: Architecture search and Recommendation -->
+  <g id="section-top">
+    <rect x="84" y="214" width="1824" height="496" rx="22" fill="#1a2749" stroke="#3c496b" stroke-width="2" />
+
+    <!-- Left card: Architecture search -->
+    <rect x="126" y="250" width="804" height="424" rx="18" fill="#23315a" stroke="#3c496b" stroke-width="2" />
+    <use href="#icon-flask" x="162" y="278" width="32" height="32" />
+    <text x="208" y="304" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="29" font-weight="700" fill="#f4f6fb">Architecture search<tspan dx="16" font-size="24" font-weight="500" fill="#8d9bbd">in our lab</tspan></text>
+
+    <text x="162" y="366" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="500" fill="#8d9bbd">Models</text>
+    <rect x="296" y="336" width="122" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="357" y="364" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#f4f6fb">49 LLMs</text>
+    <rect x="432" y="336" width="42" height="42" rx="10" fill="#ffffff" stroke="#4a5570" stroke-width="1.5" />
+    <use href="#logo-qwen" x="439" y="343" width="28" height="28" />
+    <rect x="486" y="336" width="42" height="42" rx="10" fill="#ffffff" stroke="#4a5570" stroke-width="1.5" />
+    <use href="#logo-deepseek" x="493" y="343" width="28" height="28" />
+    <rect x="540" y="336" width="42" height="42" rx="10" fill="#ffffff" stroke="#4a5570" stroke-width="1.5" />
+    <use href="#logo-diamond" x="547" y="343" width="28" height="28" />
+    <rect x="594" y="336" width="42" height="42" rx="10" fill="#ffffff" stroke="#4a5570" stroke-width="1.5" />
+    <use href="#logo-glm" x="601" y="343" width="28" height="28" />
+
+    <text x="162" y="428" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="500" fill="#8d9bbd">Engines</text>
+    <rect x="296" y="398" width="134" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="363" y="426" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#f4f6fb">llama.cpp</text>
+    <rect x="442" y="398" width="142" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="513" y="426" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#f4f6fb">PolyStrata</text>
+
+    <text x="162" y="490" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="500" fill="#8d9bbd">Weights</text>
+    <rect x="296" y="460" width="94" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="343" y="488" text-anchor="middle" font-family="'JetBrains Mono', 'Liberation Mono', monospace" font-size="19.5" font-weight="500" fill="#f4f6fb">IQ1_M</text>
+    <rect x="402" y="460" width="120" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="462" y="488" text-anchor="middle" font-family="'JetBrains Mono', 'Liberation Mono', monospace" font-size="19.5" font-weight="500" fill="#f4f6fb">IQ2_XXS</text>
+    <rect x="534" y="460" width="120" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="594" y="488" text-anchor="middle" font-family="'JetBrains Mono', 'Liberation Mono', monospace" font-size="19.5" font-weight="500" fill="#f4f6fb">IQ3_XXS</text>
+    <rect x="666" y="460" width="112" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="722" y="488" text-anchor="middle" font-family="'JetBrains Mono', 'Liberation Mono', monospace" font-size="19.5" font-weight="500" fill="#f4f6fb">Q4_K_M</text>
+    <rect x="790" y="460" width="74" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="827" y="488" text-anchor="middle" font-family="'JetBrains Mono', 'Liberation Mono', monospace" font-size="19.5" font-weight="500" fill="#f4f6fb">Q8_0</text>
+
+    <text x="162" y="552" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="500" fill="#8d9bbd">Context</text>
+    <rect x="296" y="522" width="80" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="336" y="550" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#f4f6fb">64K</text>
+    <rect x="388" y="522" width="92" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="434" y="550" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#f4f6fb">128K</text>
+    <rect x="492" y="522" width="92" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="538" y="550" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#f4f6fb">256K</text>
+    <rect x="596" y="522" width="158" height="42" rx="10" fill="#34405e" stroke="#4a5570" stroke-width="1.5" />
+    <text x="675" y="550" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#f4f6fb">KV q8 / q4</text>
+
+    <line x1="162" y1="596" x2="894" y2="596" stroke="#2c3a60" stroke-width="2" />
+    <use href="#icon-gauge" x="162" y="618" width="26" height="26" />
+    <text x="200" y="639" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#c4cde2">Tested tier by tier: NVIDIA 8–96 GB, Mac 16–128 GB</text>
+
+    <!-- Center connector: catalog -->
+    <text x="996" y="444" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="600" fill="#c4cde2">catalog</text>
+    <line x1="948" y1="466" x2="1032" y2="466" stroke="#7c89ac" stroke-width="4" stroke-linecap="round" />
+    <path d="M 1026 456 L 1044 466 L 1026 476 Z" fill="#7c89ac" />
+
+    <!-- Right card: Recommendation -->
+    <rect x="1062" y="250" width="804" height="424" rx="18" fill="#23315a" stroke="#3c496b" stroke-width="2" />
+    <use href="#icon-laptop" x="1098" y="278" width="32" height="32" />
+    <text x="1144" y="304" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="29" font-weight="700" fill="#f4f6fb">Recommendation<tspan dx="16" font-size="24" font-weight="500" fill="#8d9bbd">on your computer, at install</tspan></text>
+
+    <circle cx="1114" cy="354" r="20" fill="#2f3e67" />
+    <text x="1114" y="362" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="700" fill="#8ea5ef">1</text>
+    <text x="1152" y="362" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="700" fill="#f4f6fb">Detect<tspan dx="12" font-size="22.5" font-weight="500" fill="#c4cde2">your GPU, VRAM, RAM and bandwidth</tspan></text>
+    <circle cx="1114" cy="422" r="20" fill="#2f3e67" />
+    <text x="1114" y="430" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="700" fill="#8ea5ef">2</text>
+    <text x="1152" y="430" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="700" fill="#f4f6fb">Fit<tspan dx="12" font-size="22.5" font-weight="500" fill="#c4cde2">weights and KV stay in memory, 64K context or more;</tspan></text>
+    <text x="1152" y="464" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="500" fill="#c4cde2">MoE experts can wait in RAM</text>
+    <circle cx="1114" cy="522" r="20" fill="#2f3e67" />
+    <text x="1114" y="530" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="700" fill="#8ea5ef">3</text>
+    <text x="1152" y="530" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="700" fill="#f4f6fb">Rank<tspan dx="12" font-size="22.5" font-weight="500" fill="#c4cde2">smartest first by SimplexAI score, then fastest</tspan></text>
+    <circle cx="1114" cy="590" r="20" fill="#2f3e67" />
+    <text x="1114" y="598" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="700" fill="#8ea5ef">4</text>
+    <text x="1152" y="598" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="700" fill="#f4f6fb">Install<tspan dx="12" font-size="22.5" font-weight="500" fill="#c4cde2">it counts only after it answers a real question</tspan></text>
+  </g>
+
+  <!-- Bottom section: What your machine gets -->
+  <g id="section-bottom">
+    <rect x="84" y="734" width="1824" height="684" rx="22" fill="#1a2749" stroke="#3c496b" stroke-width="2" />
+
+    <use href="#icon-podium" x="126" y="762" width="32" height="32" />
+    <text x="172" y="788" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="29" font-weight="700" fill="#f4f6fb">What your machine gets<tspan dx="16" font-size="24" font-weight="500" fill="#8d9bbd">SimplexAI score, the same scale as cloud models</tspan></text>
+
+    <!-- Cloud reference marks -->
+    <line x1="448.2" y1="898" x2="448.2" y2="922" stroke="#667396" stroke-width="3" stroke-linecap="round" />
+    <text x="482.2" y="884" text-anchor="end" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#c4cde2">Gemini 2.5 Pro <tspan font-weight="700" fill="#f4f6fb">34.9</tspan></text>
+    <line x1="1030.2" y1="898" x2="1030.2" y2="922" stroke="#667396" stroke-width="3" stroke-linecap="round" />
+    <text x="1036.2" y="884" text-anchor="end" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#c4cde2">Claude Sonnet 4.6 <tspan font-weight="700" fill="#f4f6fb">53.6</tspan></text>
+    <line x1="1189" y1="848" x2="1189" y2="922" stroke="#667396" stroke-width="3" stroke-linecap="round" />
+    <text x="1189" y="834" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#c4cde2">Claude Opus 4.6 <tspan font-weight="700" fill="#f4f6fb">58.7</tspan></text>
+    <line x1="1313.5" y1="898" x2="1313.5" y2="922" stroke="#667396" stroke-width="3" stroke-linecap="round" />
+    <text x="1301.5" y="884" text-anchor="start" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#c4cde2">GPT-5.5 <tspan font-weight="700" fill="#f4f6fb">62.7</tspan></text>
+
+    <!-- Score zones and axis ticks -->
+    <rect x="140" y="930" width="309.3" height="66" rx="10" fill="#293555" />
+    <text x="294.6" y="959" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="700" fill="#f4f6fb">Everyday helper</text>
+    <rect x="453.3" y="930" width="462.9" height="66" rx="10" fill="#31406a" />
+    <text x="684.8" y="959" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="700" fill="#f4f6fb">Capable assistant</text>
+    <rect x="920.2" y="930" width="307.3" height="66" rx="10" fill="#2b4958" />
+    <text x="1073.9" y="959" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="700" fill="#f4f6fb">Frontier class</text>
+    <rect x="1231.5" y="930" width="620.5" height="66" rx="10" fill="#46434a" />
+    <text x="1541.8" y="959" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="700" fill="#f4f6fb">Cutting edge</text>
+    <text x="140" y="1024" text-anchor="start" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="19.5" font-weight="500" fill="#7c89ac">25</text>
+    <text x="451.3" y="1024" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="19.5" font-weight="500" fill="#7c89ac">35</text>
+    <text x="918.2" y="1024" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="19.5" font-weight="500" fill="#7c89ac">50</text>
+    <text x="1229.5" y="1024" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="19.5" font-weight="500" fill="#7c89ac">60</text>
+    <text x="1852" y="1024" text-anchor="end" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="19.5" font-weight="500" fill="#7c89ac">80</text>
+
+    <!-- Connector traces from exact score positions to machine cards -->
+    <path d="M 342.3 996 L 342.3 1032 Q 342.3 1044 330.3 1044 L 278 1044 Q 266 1044 266 1056 L 266 1124" fill="none" stroke="#8ea5ef" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" data-trace-hardware="Mac 16 GB" />
+    <path d="M 1024 996 L 1024 1032 Q 1024 1044 1012 1044 L 570 1044 Q 558 1044 558 1056 L 558 1124" fill="none" stroke="#8ea5ef" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" data-trace-hardware="Mac 24 GB" />
+    <path d="M 1039.6 976 L 1039.6 1055 Q 1039.6 1067 1027.6 1067 L 862 1067 Q 850 1067 850 1079 L 850 1124" fill="none" stroke="#67c08f" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" data-trace-hardware="Linux NVIDIA 8 GB + 32 GB" />
+    <path d="M 1039.6 976 L 1039.6 1078 Q 1039.6 1090 1051.6 1090 L 1130 1090 Q 1142 1090 1142 1102 L 1142 1124" fill="none" stroke="#67c08f" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" data-trace-hardware="Linux NVIDIA 12 GB + 32 GB" />
+    <path d="M 1048.9 996 L 1048.9 1055 Q 1048.9 1067 1060.9 1067 L 1422 1067 Q 1434 1067 1434 1079 L 1434 1124" fill="none" stroke="#8ea5ef" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" data-trace-hardware="Mac 32 GB" />
+    <path d="M 1192.1 996 L 1192.1 1032 Q 1192.1 1044 1204.1 1044 L 1714 1044 Q 1726 1044 1726 1056 L 1726 1124" fill="none" stroke="#e3a84d" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" data-trace-hardware="Linux NVIDIA 24 GB + 64 GB" />
+
+    <!-- Exact score markers on the bar -->
+    <circle cx="342.3" cy="996" r="6.2" fill="#8ea5ef" stroke="#1a2749" stroke-width="2.2" data-marker-score="31.5" data-marker-tiers="Mac 16 GB" />
+    <circle cx="1024" cy="996" r="6.2" fill="#8ea5ef" stroke="#1a2749" stroke-width="2.2" data-marker-score="53.4" data-marker-tiers="Mac 24 GB" />
+    <circle cx="1039.6" cy="976" r="6.2" fill="#67c08f" stroke="#1a2749" stroke-width="2.2" data-marker-score="53.9" data-marker-tiers="Linux NVIDIA 8 GB + 32 GB; Linux NVIDIA 12 GB + 32 GB" />
+    <circle cx="1048.9" cy="996" r="6.2" fill="#8ea5ef" stroke="#1a2749" stroke-width="2.2" data-marker-score="54.2" data-marker-tiers="Mac 32 GB" />
+    <circle cx="1192.1" cy="996" r="6.2" fill="#e3a84d" stroke="#1a2749" stroke-width="2.2" data-marker-score="58.8" data-marker-tiers="Linux NVIDIA 24 GB + 64 GB" />
+
+    <!-- Machine cards -->
+    <g data-tier-slot="0" data-tier-hardware="Mac 16 GB" data-tier-label="Mac 16 GB" data-tier-model="Spark-X2.6-4B" data-tier-score="31.5" data-tier-score-x="342.3">
+      <rect x="127" y="1124" width="278" height="124" rx="12" fill="#212f56" stroke="#34446f" stroke-width="1.5" />
+      <rect x="139" y="1124" width="254" height="3" rx="1.5" fill="#8ea5ef" opacity="0.85" />
+      <circle cx="266" cy="1124" r="4" fill="#8ea5ef" stroke="#1a2749" stroke-width="1.5" />
+      <use href="#icon-apple" x="141" y="1142" width="21" height="21" />
+      <text x="168" y="1160" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="700" fill="#8ea5ef">Mac 16 GB</text>
+      <rect x="323" y="1139" width="68" height="28" rx="7" fill="#2c3d6d" />
+      <text x="357" y="1159" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700" fill="#8ea5ef">31.5*</text>
+      <text x="168" y="1183" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="500" fill="#8d9bbd">Unified memory</text>
+      <line x1="141" y1="1198" x2="391" y2="1198" stroke="#2c3a60" stroke-width="1.2" />
+      <use href="#logo-spark" x="141" y="1211" width="22" height="22" />
+      <text x="170" y="1228" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="600" fill="#f4f6fb">Spark-X2.6-4B</text>
+    </g>
+    <g data-tier-slot="1" data-tier-hardware="Mac 24 GB" data-tier-label="Mac 24 GB" data-tier-model="Inkling 2 Mini" data-tier-score="53.4" data-tier-score-x="1024">
+      <rect x="419" y="1124" width="278" height="124" rx="12" fill="#212f56" stroke="#34446f" stroke-width="1.5" />
+      <rect x="431" y="1124" width="254" height="3" rx="1.5" fill="#8ea5ef" opacity="0.85" />
+      <circle cx="558" cy="1124" r="4" fill="#8ea5ef" stroke="#1a2749" stroke-width="1.5" />
+      <use href="#icon-apple" x="433" y="1142" width="21" height="21" />
+      <text x="460" y="1160" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="700" fill="#8ea5ef">Mac 24 GB</text>
+      <rect x="623" y="1139" width="60" height="28" rx="7" fill="#2c3d6d" />
+      <text x="653" y="1159" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700" fill="#8ea5ef">53.4</text>
+      <text x="460" y="1183" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="500" fill="#8d9bbd">Unified memory</text>
+      <line x1="433" y1="1198" x2="683" y2="1198" stroke="#2c3a60" stroke-width="1.2" />
+      <use href="#logo-thinkingmachines" x="433" y="1211" width="22" height="22" />
+      <text x="462" y="1228" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="600" fill="#f4f6fb">Inkling 2 Mini</text>
+    </g>
+    <g data-tier-slot="2" data-tier-hardware="Linux NVIDIA 8 GB + 32 GB" data-tier-label="Linux RTX 8 GB (+32 GB)" data-tier-model="Inkling 2 Mini" data-tier-score="53.9" data-tier-score-x="1039.6">
+      <rect x="711" y="1124" width="278" height="124" rx="12" fill="#212f56" stroke="#34446f" stroke-width="1.5" />
+      <rect x="723" y="1124" width="254" height="3" rx="1.5" fill="#67c08f" opacity="0.85" />
+      <circle cx="850" cy="1124" r="4" fill="#67c08f" stroke="#1a2749" stroke-width="1.5" />
+      <use href="#icon-nvidia" x="725" y="1142" width="21" height="21" />
+      <text x="752" y="1160" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="700" fill="#67c08f">Linux RTX 8 GB</text>
+      <rect x="915" y="1139" width="60" height="28" rx="7" fill="#22444d" />
+      <text x="945" y="1159" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700" fill="#67c08f">53.9</text>
+      <text x="752" y="1183" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="500" fill="#8d9bbd">(+32 GB) host RAM</text>
+      <line x1="725" y1="1198" x2="975" y2="1198" stroke="#2c3a60" stroke-width="1.2" />
+      <use href="#logo-thinkingmachines" x="725" y="1211" width="22" height="22" />
+      <text x="754" y="1228" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="600" fill="#f4f6fb">Inkling 2 Mini</text>
+    </g>
+    <g data-tier-slot="3" data-tier-hardware="Linux NVIDIA 12 GB + 32 GB" data-tier-label="Linux RTX 12 GB (+32 GB)" data-tier-model="Inkling 2 Mini" data-tier-score="53.9" data-tier-score-x="1039.6">
+      <rect x="1003" y="1124" width="278" height="124" rx="12" fill="#212f56" stroke="#34446f" stroke-width="1.5" />
+      <rect x="1015" y="1124" width="254" height="3" rx="1.5" fill="#67c08f" opacity="0.85" />
+      <circle cx="1142" cy="1124" r="4" fill="#67c08f" stroke="#1a2749" stroke-width="1.5" />
+      <use href="#icon-nvidia" x="1017" y="1142" width="21" height="21" />
+      <text x="1044" y="1160" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="700" fill="#67c08f">Linux RTX 12 GB</text>
+      <rect x="1207" y="1139" width="60" height="28" rx="7" fill="#22444d" />
+      <text x="1237" y="1159" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700" fill="#67c08f">53.9</text>
+      <text x="1044" y="1183" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="500" fill="#8d9bbd">(+32 GB) host RAM</text>
+      <line x1="1017" y1="1198" x2="1267" y2="1198" stroke="#2c3a60" stroke-width="1.2" />
+      <use href="#logo-thinkingmachines" x="1017" y="1211" width="22" height="22" />
+      <text x="1046" y="1228" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="600" fill="#f4f6fb">Inkling 2 Mini</text>
+    </g>
+    <g data-tier-slot="4" data-tier-hardware="Mac 32 GB" data-tier-label="Mac 32 GB" data-tier-model="Inkling 2 Mini" data-tier-score="54.2" data-tier-score-x="1048.9">
+      <rect x="1295" y="1124" width="278" height="124" rx="12" fill="#212f56" stroke="#34446f" stroke-width="1.5" />
+      <rect x="1307" y="1124" width="254" height="3" rx="1.5" fill="#8ea5ef" opacity="0.85" />
+      <circle cx="1434" cy="1124" r="4" fill="#8ea5ef" stroke="#1a2749" stroke-width="1.5" />
+      <use href="#icon-apple" x="1309" y="1142" width="21" height="21" />
+      <text x="1336" y="1160" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="700" fill="#8ea5ef">Mac 32 GB</text>
+      <rect x="1499" y="1139" width="60" height="28" rx="7" fill="#2c3d6d" />
+      <text x="1529" y="1159" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700" fill="#8ea5ef">54.2</text>
+      <text x="1336" y="1183" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="500" fill="#8d9bbd">Unified memory</text>
+      <line x1="1309" y1="1198" x2="1559" y2="1198" stroke="#2c3a60" stroke-width="1.2" />
+      <use href="#logo-thinkingmachines" x="1309" y="1211" width="22" height="22" />
+      <text x="1338" y="1228" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="600" fill="#f4f6fb">Inkling 2 Mini</text>
+    </g>
+    <g data-tier-slot="5" data-tier-hardware="Linux NVIDIA 24 GB + 64 GB" data-tier-label="Linux RTX 24 GB (+64 GB)" data-tier-model="Qwen3.8-Flash-Next†" data-tier-score="58.8" data-tier-score-x="1192.1">
+      <rect x="1587" y="1124" width="278" height="124" rx="12" fill="#212f56" stroke="#34446f" stroke-width="1.5" />
+      <rect x="1599" y="1124" width="254" height="3" rx="1.5" fill="#e3a84d" opacity="0.85" />
+      <circle cx="1726" cy="1124" r="4" fill="#e3a84d" stroke="#1a2749" stroke-width="1.5" />
+      <use href="#icon-nvidia" x="1601" y="1142" width="21" height="21" />
+      <text x="1628" y="1160" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="700" fill="#e3a84d">Linux RTX 24 GB</text>
+      <rect x="1791" y="1139" width="60" height="28" rx="7" fill="#473c3c" />
+      <text x="1821" y="1159" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="700" fill="#e3a84d">58.8</text>
+      <text x="1628" y="1183" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="500" fill="#8d9bbd">(+64 GB) host RAM</text>
+      <line x1="1601" y1="1198" x2="1851" y2="1198" stroke="#2c3a60" stroke-width="1.2" />
+      <use href="#logo-qwen-bright" x="1601" y="1211" width="22" height="22" />
+      <text x="1630" y="1228" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="600" fill="#f4f6fb">Qwen3.8-Flash-Next†</text>
+    </g>
+
+    <!-- Footnotes -->
+    <text x="127" y="1282" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="16.5" font-weight="500" fill="#8d9bbd"><tspan fill="#c4cde2" font-weight="700">*</tspan> Estimated.   <tspan fill="#c4cde2" font-weight="700">†</tspan> Measured alternative; default is Inkling 2 Mini. Linux RTX tiers require 32/64 GB host RAM.</text>
+
+    <!-- Score composition footer -->
+    <line x1="127" y1="1308" x2="1865" y2="1308" stroke="#2c3a60" stroke-width="2" />
+    <use href="#icon-math" x="171" y="1345" width="26" height="26" />
+    <text x="209" y="1366" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="22.5" font-weight="700" fill="#f4f6fb">Score ≈</text>
+    <rect x="319" y="1336" width="162" height="44" rx="10" fill="#2f3e67" />
+    <text x="400" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#f4f6fb"><tspan font-weight="700" fill="#8ea5ef">38%</tspan> coding</text>
+    <text x="498" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="600" fill="#7c89ac">+</text>
+    <rect x="515" y="1336" width="184" height="44" rx="10" fill="#2f3e67" />
+    <text x="607" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#f4f6fb"><tspan font-weight="700" fill="#8ea5ef">19%</tspan> research</text>
+    <text x="716" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="600" fill="#7c89ac">+</text>
+    <rect x="733" y="1336" width="274" height="44" rx="10" fill="#2f3e67" />
+    <text x="870" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#f4f6fb"><tspan font-weight="700" fill="#8ea5ef">19%</tspan> professional work</text>
+    <text x="1024" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="600" fill="#7c89ac">+</text>
+    <rect x="1041" y="1336" width="204" height="44" rx="10" fill="#2f3e67" />
+    <text x="1143" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#f4f6fb"><tspan font-weight="700" fill="#8ea5ef">14%</tspan> knowledge</text>
+    <text x="1262" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="600" fill="#7c89ac">+</text>
+    <rect x="1279" y="1336" width="280" height="44" rx="10" fill="#2f3e67" />
+    <text x="1419" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#f4f6fb"><tspan font-weight="700" fill="#8ea5ef">10%</tspan> human preference</text>
+    <text x="1576" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="600" fill="#7c89ac">−</text>
+    <rect x="1593" y="1336" width="228" height="44" rx="10" fill="#3e3e4a" />
+    <text x="1707" y="1365" text-anchor="middle" font-family="'Lato', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="21.5" font-weight="500" fill="#f4f6fb">compression loss</text>
+  </g>
+</svg>
