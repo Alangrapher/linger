@@ -940,6 +940,36 @@ func (s *Service) WakeRoom(ctx context.Context, roomID string) {
 	}
 }
 
+// WakeAllRooms notifies Node Services to drain outbound events for every Room watched by an enabled binding.
+func (s *Service) WakeAllRooms(ctx context.Context) {
+	if s.node == nil {
+		return
+	}
+	rows, err := s.store.ListEnabledIMChannelBindings(ctx)
+	if err != nil {
+		return
+	}
+	seen := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		roomID := ""
+		if row.AnotherMeRoomID.Valid && row.AnotherMeRoomID.String != "" {
+			roomID = row.AnotherMeRoomID.String
+		} else if row.OutboundRoomID.Valid && row.OutboundRoomID.String != "" {
+			roomID = row.OutboundRoomID.String
+		}
+		if roomID == "" {
+			continue
+		}
+		if _, dup := seen[roomID]; dup {
+			continue
+		}
+		seen[roomID] = struct{}{}
+		if err := s.node.WakeRoom(ctx, roomID); err != nil {
+			s.logger.Debug("imchannel.wake_failed", "room_id", roomID, "error", err)
+		}
+	}
+}
+
 func (s *Service) resolveOutboundWatermark(ctx context.Context, tenantID, accountID, provider string) (string, int64) {
 	opened, err := s.collab.OpenAnotherMeChannel(ctx, accountID, tenantID, httpapi.RoomChannel(provider))
 	if err != nil || opened.Room.Id == "" {
