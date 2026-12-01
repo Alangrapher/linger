@@ -51,6 +51,30 @@ describe("collapsed navigation hover targets", () => {
       expect(label?.style.opacity).toBe("1");
     },
   );
+
+  it("anchors footer rail links at the left edge so collapsed hover pills expand rightward", () => {
+    const rules = styleRules(stylesheet.sheet!.cssRules);
+    const footer = rules.find(
+      (rule) =>
+        rule.selectorText.replace(/\s+/g, " ") === ".primary-navigation-footer",
+    );
+    expect(footer?.style.alignItems).toBe("flex-start");
+    expect(footer?.style.overflow).toBe("visible");
+    // Footer links share the primary rail styles rather than scoping only to
+    // `.primary-navigation-items`.
+    expect(
+      rules.some(
+        (rule) =>
+          rule.selectorText.replace(/\s+/g, " ") ===
+          ".app-primary-navigation .room-rail-link",
+      ),
+    ).toBe(true);
+    expect(
+      rules.some((rule) =>
+        rule.selectorText.includes(".primary-navigation-items .room-rail-link"),
+      ),
+    ).toBe(false);
+  });
 });
 
 function styleRules(rules: CSSRuleList): CSSStyleRule[] {

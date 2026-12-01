@@ -42,7 +42,6 @@ function renderMenu() {
       isPending={false}
       onLogout={vi.fn()}
       onNavigate={vi.fn()}
-      onOpenSettings={vi.fn()}
     />,
   );
 }
@@ -57,13 +56,13 @@ afterEach(() => {
 });
 
 describe("AccountMenu desktop update", () => {
-  it("shows no version or update in a browser", async () => {
+  it("shows no version or update in a browser and keeps Settings out of the menu", async () => {
     renderMenu();
     const menu = await openMenu();
     expect(menu).not.toHaveTextContent("Version");
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Settings", "Log out"]);
+    ).toEqual(["Log out"]);
   });
 
   it("shows only the version while there is no update", async () => {
@@ -75,7 +74,7 @@ describe("AccountMenu desktop update", () => {
     expect(screen.queryByTestId("account-update-dot")).toBeNull();
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Settings", "Log out"]);
+    ).toEqual(["Log out"]);
   });
 
   it("follows the download to Restart to Update and marks the avatar", async () => {
@@ -151,7 +150,6 @@ describe("AccountMenu desktop update", () => {
         isPending
         onLogout={vi.fn()}
         onNavigate={vi.fn()}
-        onOpenSettings={vi.fn()}
       />,
     );
     expect(update.onState).toHaveBeenCalledOnce();

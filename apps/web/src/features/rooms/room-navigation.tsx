@@ -7,6 +7,7 @@ import {
   LibrariesIcon,
   Message01Icon,
   Plug01Icon,
+  Settings01Icon,
   SidebarLeft01Icon,
   SidebarLeftIcon,
 } from "@hugeicons/core-free-icons";
@@ -98,6 +99,9 @@ export function RoomNavigation({
     !wikiVisible &&
     (effectivePathname.startsWith(`/t/${tenant.id}/library`) ||
       effectivePathname.startsWith(`/t/${tenant.id}/documents/`));
+  const settingsVisible =
+    effectivePathname === `/t/${tenant.id}/settings` ||
+    effectivePathname.startsWith(`/t/${tenant.id}/settings/`);
   const { failedRoomIds, runningRoomIds } = useRoomActivity(
     tenant.id,
     roomNavigationVisible && rooms.length > 0,
@@ -227,8 +231,17 @@ export function RoomNavigation({
               to={`/t/${tenant.id}/apps`}
             />
           </div>
-          <div className="primary-navigation-footer flex shrink-0 flex-col gap-1">
-            {accountMenu}
+          <div className="primary-navigation-footer flex shrink-0 flex-col">
+            <RailLink
+              active={settingsVisible}
+              icon={<RoomRailGlyph icon={Settings01Icon} />}
+              label={t(navigationMessages.settings)}
+              onNavigate={onCloseMobile}
+              to={`/t/${tenant.id}/settings/account`}
+            />
+            {accountMenu ? (
+              <div className="primary-navigation-account">{accountMenu}</div>
+            ) : null}
           </div>
         </nav>
 

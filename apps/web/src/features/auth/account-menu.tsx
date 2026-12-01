@@ -2,7 +2,6 @@ import {
   Download04Icon,
   Logout01Icon,
   RefreshIcon,
-  Settings01Icon,
 } from "@hugeicons/core-free-icons";
 
 import { ActionMenu, type ActionMenuItem } from "@/components/ui/action-menu";
@@ -90,23 +89,18 @@ export function AccountMenu({
   isPending,
   onLogout,
   onNavigate,
-  onOpenSettings,
-  settingsOpen = false,
 }: {
   identity: TeamHubCurrentIdentity;
   tenantId: string;
   isPending: boolean;
   onLogout: () => void;
   onNavigate: () => void;
-  onOpenSettings: () => void;
-  settingsOpen?: boolean;
 }) {
   const currentActor = identity.actors.find(
     (actor) => actor.tenant_id === tenantId,
   );
   const name = currentActor?.display_name || identity.account.email;
   const identifier = identity.account.email;
-  const inSettings = settingsOpen;
   const desktop = useDesktopUpdate();
   const t = useT();
   const update = updatePresentation(desktop?.state, t);
@@ -133,7 +127,7 @@ export function AccountMenu({
     <ActionMenu
       label={t(accountMenuMessages.label)}
       placement="top-start"
-      buttonClassName={`flex size-11 items-center justify-center rounded-full outline-none transition-colors hover:bg-sidebar-muted aria-expanded:bg-sidebar-muted focus-visible:ring-2 focus-visible:ring-ring md:size-8 ${inSettings ? "bg-sidebar-muted" : ""}`}
+      buttonClassName="flex size-11 shrink-0 items-center justify-center rounded-full outline-none transition-colors hover:bg-sidebar-muted aria-expanded:bg-sidebar-muted focus-visible:ring-2 focus-visible:ring-ring md:size-8"
       trigger={
         <span className="relative flex">
           <ActorAvatar
@@ -186,15 +180,6 @@ export function AccountMenu({
       items={[
         ...updateItems,
         {
-          label: t(accountMenuMessages.settings),
-          icon: <Icon icon={Settings01Icon} size={14} />,
-          separatorBefore: updateItems.length > 0,
-          onSelect: () => {
-            onNavigate();
-            onOpenSettings();
-          },
-        },
-        {
           voiceRisk: "never",
           label: t(
             isPending
@@ -203,7 +188,7 @@ export function AccountMenu({
           ),
           icon: <Icon icon={Logout01Icon} size={14} />,
           disabled: isPending,
-          separatorBefore: true,
+          separatorBefore: updateItems.length > 0,
           onSelect: () => {
             onNavigate();
             onLogout();

@@ -335,7 +335,6 @@ function RoomShellContent({
       }),
     [navigate],
   );
-  const settingsOpen = location.pathname.startsWith(`/t/${tenantId}/settings/`);
   const pendingPathname = navigation.location?.pathname;
   const changingPage =
     navigation.state !== "idle" &&
@@ -367,10 +366,6 @@ function RoomShellContent({
                 isPending={logout.isPending}
                 onLogout={logout.mutate}
                 onNavigate={() => setMobileNavigationOpen(false)}
-                onOpenSettings={() =>
-                  void navigate(`/t/${tenantId}/settings/account`)
-                }
-                settingsOpen={settingsOpen}
               />
             }
             mobileOpen={mobileNavigationOpen}

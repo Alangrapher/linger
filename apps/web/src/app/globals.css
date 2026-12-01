@@ -1754,7 +1754,7 @@ a[href][aria-disabled="true"],
   :root[data-desktop-shell] .primary-navigation-items {
     padding: 10px 12px 0;
   }
-  :root[data-desktop-shell] .primary-navigation-items .room-rail-link {
+  :root[data-desktop-shell] .app-primary-navigation .room-rail-link {
     width: 38px;
     height: 38px;
     gap: 6px;
@@ -1763,11 +1763,11 @@ a[href][aria-disabled="true"],
     font-size: 14px;
   }
   :root[data-desktop-shell]
-    .primary-navigation-items
+    .app-primary-navigation
     .room-rail-link[aria-current="page"]:not(:hover, :focus-visible) {
     background: transparent;
   }
-  :root[data-desktop-shell] .primary-navigation-items .room-rail-link > svg {
+  :root[data-desktop-shell] .app-primary-navigation .room-rail-link > svg {
     width: 22px;
     height: 22px;
     margin-inline: 8px;
@@ -1775,13 +1775,13 @@ a[href][aria-disabled="true"],
     transition: opacity var(--app-micro-duration) ease;
   }
   :root[data-desktop-shell]
-    .primary-navigation-items
+    .app-primary-navigation
     .room-rail-link:is(:hover, :focus-visible)
     > svg {
     opacity: 0.7;
   }
   :root[data-desktop-shell]
-    .primary-navigation-items
+    .app-primary-navigation
     .room-rail-link[aria-current="page"]
     > svg {
     opacity: 1;
@@ -4730,7 +4730,7 @@ button.question-choice:focus-visible {
   overflow: visible;
 }
 
-.primary-navigation-items .room-rail-link {
+.app-primary-navigation .room-rail-link {
   position: relative;
   justify-content: flex-start;
   width: 32px;
@@ -4753,12 +4753,12 @@ button.question-choice:focus-visible {
     box-shadow var(--app-floating-duration) var(--app-out-quint);
 }
 
-.primary-navigation-items .room-rail-link[aria-current="page"] {
+.app-primary-navigation .room-rail-link[aria-current="page"] {
   background: hsl(var(--town-sidebar-muted));
   color: hsl(var(--town-sidebar-foreground));
 }
 
-.primary-navigation-items .room-rail-link > svg {
+.app-primary-navigation .room-rail-link > svg {
   width: 20px;
   height: 20px;
   margin-inline: 6px;
@@ -4779,9 +4779,7 @@ button.question-choice:focus-visible {
   transition: opacity 220ms ease;
 }
 
-.app-navigation[data-expanded="true"]
-  .primary-navigation-items
-  .room-rail-link {
+.app-navigation[data-expanded="true"] .app-primary-navigation .room-rail-link {
   width: 100%;
   padding-inline: 0;
 }
@@ -4792,7 +4790,7 @@ button.question-choice:focus-visible {
   opacity: 1;
 }
 
-.primary-navigation-items .room-rail-link:focus-visible {
+.app-primary-navigation .room-rail-link:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--app-ring);
 }
@@ -4876,8 +4874,8 @@ button.question-choice:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .primary-navigation-items .room-rail-link,
-  .primary-navigation-items .room-rail-link > svg,
+  .app-primary-navigation .room-rail-link,
+  .app-primary-navigation .room-rail-link > svg,
   .primary-navigation-label {
     transition: none;
     transform: none !important;
@@ -4888,12 +4886,20 @@ button.question-choice:focus-visible {
 }
 
 .primary-navigation-footer {
-  align-items: center;
-  padding: 12px 0;
-}
-.app-navigation[data-expanded="true"] .primary-navigation-footer {
   align-items: flex-start;
-  padding-inline: 12px;
+  padding: 0 12px 12px;
+  overflow: visible;
+}
+.primary-navigation-footer .room-rail-link:last-child {
+  margin-bottom: 0;
+}
+.primary-navigation-account {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+}
+.app-navigation[data-expanded="true"] .primary-navigation-account {
+  justify-content: flex-start;
 }
 
 .app-navigation .room-nav-controls {
@@ -4901,7 +4907,7 @@ button.question-choice:focus-visible {
 }
 
 @media (max-width: 767px), (pointer: coarse) {
-  .primary-navigation-items .room-rail-link {
+  .app-primary-navigation .room-rail-link {
     min-width: 44px;
     min-height: 44px;
   }
@@ -4911,7 +4917,8 @@ button.question-choice:focus-visible {
   .app-navigation[data-expanded="true"] .app-primary-navigation {
     width: 120px;
   }
-  .app-navigation[data-expanded="true"] .primary-navigation-items {
+  .app-navigation[data-expanded="true"] .primary-navigation-items,
+  .app-navigation[data-expanded="true"] .primary-navigation-footer {
     padding-inline: 4px;
   }
   .app-navigation[data-expanded="true"] .room-rail-link {

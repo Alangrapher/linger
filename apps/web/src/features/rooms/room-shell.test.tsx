@@ -253,34 +253,44 @@ describe("Room shell Account menu", () => {
     );
   });
 
-  it("opens the Account menu from the mobile rail and opens the Settings page", async () => {
+  it("opens Settings from the mobile rail and keeps Account menu focused on identity and logout", async () => {
     const { router, identity } = await renderAccountShell();
     fireEvent.click(await shellControl("Open Room navigation"));
-    const trigger = screen.getByRole("button", { name: "Account menu" });
+    const primary = screen.getByRole("navigation", {
+      name: "Primary navigation",
+    });
+    const settingsLink = within(primary).getByRole("link", {
+      name: "Settings",
+    });
+    const trigger = within(primary).getByRole("button", {
+      name: "Account menu",
+    });
     expect(trigger).toHaveClass("size-11");
     expect(
-      screen.queryByRole("link", { name: "Settings" }),
-    ).not.toBeInTheDocument();
+      settingsLink.compareDocumentPosition(trigger) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     fireEvent.click(trigger);
     const menu = screen.getByRole("menu", { name: "Account menu" });
     expect(within(menu).getByText("Jenny Bin")).toBeVisible();
     expect(within(menu).getByText(identity.account.email)).toBeVisible();
-    const settings = within(menu).getByRole("menuitem", { name: "Settings" });
-    await waitFor(() => expect(settings).toHaveFocus());
-    fireEvent.keyDown(settings, { key: "ArrowDown" });
     expect(
-      within(menu).getByRole("menuitem", { name: "Log out" }),
-    ).toHaveFocus();
+      within(menu).queryByRole("menuitem", { name: "Settings" }),
+    ).not.toBeInTheDocument();
+    const logOut = within(menu).getByRole("menuitem", { name: "Log out" });
+    await waitFor(() => expect(logOut).toHaveFocus());
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(trigger).toHaveFocus();
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
-    // Settings is a page of the Space shell.
+
+    fireEvent.click(settingsLink);
+    // Settings is a page of the Space shell, and mobile navigation closes on selection.
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(
         "/t/tenant-northstar/settings/account",
       ),
     );
+    expect(settingsLink).toHaveAttribute("aria-current", "page");
     expect(screen.getByText("Shell content")).toBeVisible();
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(
@@ -613,13 +623,16 @@ describe("Room shell Tenant transition", () => {
       { timeout: 10_000 },
     );
 
-    fireEvent.click(await shellControl("Account menu"));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
 
     const sidebar = await screen.findByRole("complementary", {
       name: "Settings navigation",
     });
     expect(room).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(screen.getByText("Account section")).toBeVisible();
     fireEvent.click(screen.getByRole("link", { name: "Computers" }));
     expect(
@@ -629,6 +642,10 @@ describe("Room shell Tenant transition", () => {
     expect(
       screen.getByRole("complementary", { name: "Settings navigation" }),
     ).toBe(sidebar);
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(router.state.location.pathname).toBe(
       "/t/tenant-northstar/settings/computers",
     );

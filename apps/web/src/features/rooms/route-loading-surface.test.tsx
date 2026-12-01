@@ -36,6 +36,7 @@ describe("AuthenticatedRouteLoading", () => {
     ["/t/tenant-northstar/library/my-documents", "Library", "library"],
     ["/t/tenant-northstar/library/wiki", "Wiki", "library"],
     ["/t/tenant-northstar/computers", "Local computers", "page"],
+    ["/t/tenant-northstar/settings/account", "Settings", "page"],
   ])("maps %s to the %s loading surface", (pathname, label, kind) => {
     render(<AuthenticatedRouteLoading pathname={pathname} rooms={[]} />);
 

@@ -2,7 +2,6 @@ import { defineMessages } from "@/i18n/messages";
 
 export const accountMenuMessages = defineMessages("accountMenu", {
   label: "Account menu",
-  settings: "Settings",
   logOut: "Log out",
   loggingOut: "Logging out...",
   version: "Version {version}",

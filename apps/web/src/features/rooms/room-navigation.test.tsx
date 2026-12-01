@@ -8,8 +8,10 @@ import {
   within,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { resetLanguageForTest, setLanguage } from "@/i18n/language";
+import zhCN from "@/i18n/locales/zh-CN.json";
 import { createTestTeamHubRuntime } from "@/test/teamhub-test-runtime";
 import { TeamHubRuntimeProvider } from "@/features/teamhub/teamhub-runtime";
 
@@ -23,6 +25,10 @@ describe("Room navigation", () => {
     renderNavigation(await navigationFixture(), new QueryClient());
     await screen.findByRole("navigation", { name: "Room navigation" });
     cleanup();
+  });
+
+  afterEach(() => {
+    resetLanguageForTest();
   });
 
   it("opens the Room list at the threads sidebar width and preserves resize preferences", async () => {
@@ -98,7 +104,7 @@ describe("Room navigation", () => {
       within(primary)
         .getAllByRole("link")
         .map((link) => link.getAttribute("aria-label")),
-    ).toEqual(["Messages", "Library", "Wiki", "Connectors"]);
+    ).toEqual(["Messages", "Library", "Wiki", "Connectors", "Settings"]);
     expect(
       within(navigation).getByRole("button", { name: "Pocket Notes" }),
     ).toBeVisible();
@@ -164,7 +170,7 @@ describe("Room navigation", () => {
         links.map((link) =>
           link.querySelector(".primary-navigation-label")?.textContent?.trim(),
         ),
-      ).toEqual(["Messages", "Library", "Wiki", "Connectors"]);
+      ).toEqual(["Messages", "Library", "Wiki", "Connectors", "Settings"]);
       const toolbar = await screen.findByRole("toolbar", {
         name: "Message actions",
       });
@@ -305,8 +311,14 @@ describe("Room navigation", () => {
       within(
         screen.getByRole("navigation", { name: "Primary navigation" }),
       ).getAllByRole("link"),
-    ).toHaveLength(4);
-    for (const label of ["Messages", "Library", "Wiki", "Connectors"]) {
+    ).toHaveLength(5);
+    for (const label of [
+      "Messages",
+      "Library",
+      "Wiki",
+      "Connectors",
+      "Settings",
+    ]) {
       expect(
         screen
           .getByRole("link", { name: label })
@@ -315,7 +327,7 @@ describe("Room navigation", () => {
     }
   });
 
-  it("keeps Members inside the shared primary navigation", async () => {
+  it("keeps Connectors and Settings inside the shared primary navigation", async () => {
     const fixture = await navigationFixture();
 
     renderNavigation(
@@ -324,21 +336,91 @@ describe("Room navigation", () => {
       `/t/${fixture.tenant.id}/apps`,
     );
 
+    const primary = screen.getByRole("navigation", {
+      name: "Primary navigation",
+    });
+    const settings = within(primary).getByRole("link", { name: "Settings" });
+    const accountSlot = within(primary).getByRole("button", {
+      name: "Account menu test slot",
+    });
     expect(
       screen.queryByRole("navigation", { name: "Room navigation" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: "Settings" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("navigation", { name: "Primary navigation" }),
-    ).toContainElement(
-      screen.getByRole("button", { name: "Account menu test slot" }),
+    expect(settings).toHaveAttribute(
+      "href",
+      `/t/${fixture.tenant.id}/settings/account`,
     );
+    expect(settings).not.toHaveAttribute("aria-current");
+    expect(settings.closest(".primary-navigation-footer")).toContainElement(
+      accountSlot,
+    );
+    expect(
+      settings.compareDocumentPosition(accountSlot) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.getByRole("link", { name: "Connectors" })).toHaveAttribute(
       "aria-current",
       "page",
     );
+  });
+
+  it.each([
+    "/settings",
+    "/settings/account",
+    "/settings/computers",
+    "/settings/models",
+    "/settings/voice",
+    "/settings/language",
+  ])("marks the primary-rail Settings link active on %s", async (suffix) => {
+    const fixture = await navigationFixture();
+
+    renderNavigation(
+      fixture,
+      new QueryClient(),
+      `/t/${fixture.tenant.id}${suffix}`,
+    );
+
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expect(settings).toHaveAttribute("aria-current", "page");
+    expect(settings).toHaveClass("select-none", "text-app-ink");
+    expect(
+      settings.querySelector(".primary-navigation-label"),
+    ).toHaveTextContent("Settings");
+    expect(screen.getByRole("link", { name: "Messages" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(screen.getByRole("link", { name: "Library" })).not.toHaveAttribute(
+      "aria-current",
+    );
+  });
+
+  it("closes mobile navigation and translates the Settings rail link", async () => {
+    const fixture = await navigationFixture();
+    const onCloseMobile = vi.fn();
+    await setLanguage("zh-CN");
+
+    renderNavigation(
+      fixture,
+      new QueryClient(),
+      `/t/${fixture.tenant.id}/apps`,
+      undefined,
+      undefined,
+      onCloseMobile,
+    );
+
+    const settings = screen.getByRole("link", {
+      name: zhCN.navigation.settings,
+    });
+    expect(settings).toHaveAttribute(
+      "href",
+      `/t/${fixture.tenant.id}/settings/account`,
+    );
+    fireEvent.click(settings);
+    expect(onCloseMobile).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      `/t/${fixture.tenant.id}/settings/account`,
+    );
+    expect(settings).toHaveAttribute("aria-current", "page");
   });
 
   it("exposes separate Workspace and Wiki destinations", async () => {
@@ -436,6 +518,7 @@ function renderNavigation(
   initialEntry = `/t/${fixture.tenant.id}/rooms/${fixture.rooms[0]!.id}/chat`,
   anotherMeRoomId?: string,
   onOpenSearch?: () => void,
+  onCloseMobile: () => void = vi.fn(),
 ) {
   const navigation = (
     <>
@@ -445,7 +528,7 @@ function renderNavigation(
         accountMenu={<button aria-label="Account menu test slot" />}
         anotherMeRoomId={anotherMeRoomId}
         mobileOpen
-        onCloseMobile={vi.fn()}
+        onCloseMobile={onCloseMobile}
         onCreateRoom={vi.fn()}
         rooms={fixture.rooms}
         tenant={fixture.tenant}
@@ -466,6 +549,7 @@ function renderNavigation(
             <Route element={navigation} path="/t/:tenantId/library/*" />
             <Route element={navigation} path="/t/:tenantId/apps" />
             <Route element={navigation} path="/t/:tenantId/computers" />
+            <Route element={navigation} path="/t/:tenantId/settings" />
             <Route element={navigation} path="/t/:tenantId/settings/*" />
           </Routes>
         </MemoryRouter>

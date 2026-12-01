@@ -147,6 +147,9 @@ function classifyRoute(
         : t(navigationMessages.library),
     };
   }
+  if (segments.includes("settings")) {
+    return { kind: "page", label: t(navigationMessages.settings) };
+  }
   return { kind: "page", label: t(navigationMessages.library) };
 }
 

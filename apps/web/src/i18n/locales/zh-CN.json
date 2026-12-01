@@ -58,6 +58,7 @@
     "library": "资料库",
     "wiki": "Wiki",
     "connectors": "连接器",
+    "settings": "设置",
     "openNavigation": "打开 Room 导航",
     "closeNavigation": "关闭 Room 导航",
     "resizeChatList": "调整对话列表宽度",
@@ -116,7 +117,6 @@
   },
   "accountMenu": {
     "label": "账号菜单",
-    "settings": "设置",
     "logOut": "退出登录",
     "loggingOut": "正在退出…",
     "version": "版本 {version}",
