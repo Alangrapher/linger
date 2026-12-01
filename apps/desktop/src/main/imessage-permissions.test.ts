@@ -96,14 +96,36 @@ describe("IMessagePermissions", () => {
     });
   });
 
-  it("tells whether an iMessage account is signed in", async () => {
+  it("tells whether an iMessage account is signed in and extracts its address", async () => {
     const none = setup({ appleScript: async () => "0\n" }, true);
-    expect(await none.permissions.checks()).toMatchObject({
+    expect(await none.permissions.checks()).toEqual({
+      fullDisk: "granted",
       messagesAutomation: "granted",
       iMessageSignedIn: "no",
     });
-    const one = setup({ appleScript: async () => "1\n" }, true);
-    expect(await one.permissions.checks()).toMatchObject({
+    const email = setup(
+      { appleScript: async () => "1\nE:bound@icloud.com\n" },
+      true,
+    );
+    expect(await email.permissions.checks()).toEqual({
+      fullDisk: "granted",
+      messagesAutomation: "granted",
+      iMessageSignedIn: "yes",
+      iMessageAccount: "bound@icloud.com",
+    });
+    const phone = setup(
+      { appleScript: async () => "1\nP:+14155550100\n" },
+      true,
+    );
+    expect(await phone.permissions.checks()).toEqual({
+      fullDisk: "granted",
+      messagesAutomation: "granted",
+      iMessageSignedIn: "yes",
+      iMessageAccount: "+14155550100",
+    });
+    const blankDescription = setup({ appleScript: async () => "1\n" }, true);
+    expect(await blankDescription.permissions.checks()).toEqual({
+      fullDisk: "granted",
       messagesAutomation: "granted",
       iMessageSignedIn: "yes",
     });

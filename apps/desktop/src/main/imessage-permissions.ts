@@ -17,12 +17,56 @@ export interface IMessageChecks {
   readonly fullDisk: MessagesDiskStatus;
   readonly messagesAutomation: PermissionStatus;
   readonly iMessageSignedIn: SignedInStatus;
+  // The Messages app's signed-in iMessage address (email or phone) when known.
+  readonly iMessageAccount?: string;
 }
 
-// Counting enabled iMessage accounts both proves Linger may control Messages
-// and tells whether the person is signed in.
-const COUNT_ACCOUNTS =
-  'tell application "Messages" to count (every account whose service type is iMessage and enabled is true)';
+// Reading enabled iMessage accounts proves Linger may control Messages, tells
+// whether the person is signed in, and returns the bound account address
+// (Messages formats descriptions like "E:name@icloud.com" or "P:+1...").
+const READ_ACCOUNTS = [
+  'tell application "Messages"',
+  "  set accts to every account whose service type is iMessage and enabled is true",
+  "  set AppleScript's text item delimiters to linefeed",
+  "  set names to {}",
+  "  repeat with a in accts",
+  "    try",
+  "      set end of names to (description of a as text)",
+  "    on error",
+  '      set end of names to ""',
+  "    end try",
+  "  end repeat",
+  "  return ((count of accts) as text) & linefeed & (names as text)",
+  "end tell",
+].join("\n");
+
+function parseAccountDescription(raw: string): string | undefined {
+  const cleaned = raw
+    .trim()
+    .replace(/^[EP]:/i, "")
+    .trim();
+  if (!cleaned || cleaned.toLowerCase() === "missing value") return undefined;
+  return cleaned;
+}
+
+function parseAccountsOutput(raw: string): {
+  count: number;
+  account?: string;
+} {
+  const lines = raw.replace(/\r\n?/g, "\n").split("\n");
+  const count = Number.parseInt((lines[0] ?? "").trim(), 10);
+  if (Number.isNaN(count)) return { count: Number.NaN };
+  if (count <= 0) return { count: 0 };
+  const accounts = lines
+    .slice(1)
+    .map(parseAccountDescription)
+    .filter((value): value is string => Boolean(value));
+  const unique = [...new Set(accounts)];
+  return {
+    count,
+    ...(unique.length > 0 ? { account: unique.join(" · ") } : {}),
+  };
+}
 
 // What imsg needs on this Mac: Full Disk Access to read the Messages
 // database, and permission to control Messages to send. The Messages probe
@@ -83,9 +127,8 @@ export class IMessagePermissions {
 
   async #messages(): Promise<Omit<IMessageChecks, "fullDisk">> {
     try {
-      const count = Number.parseInt(
-        (await this.#probes.appleScript(COUNT_ACCOUNTS)).trim(),
-        10,
+      const { count, account } = parseAccountsOutput(
+        await this.#probes.appleScript(READ_ACCOUNTS),
       );
       return {
         messagesAutomation: "granted",
@@ -94,6 +137,7 @@ export class IMessagePermissions {
           : count > 0
             ? "yes"
             : "no",
+        ...(account ? { iMessageAccount: account } : {}),
       };
     } catch (error) {
       return {

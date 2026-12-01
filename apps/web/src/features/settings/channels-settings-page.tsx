@@ -761,7 +761,11 @@ export function ChannelsSettingsPage() {
                   statusLabel={imessageStatus.label}
                   statusPending={imessageStatus.pending}
                   statusTone={imessageStatus.tone}
-                  subtitle={t(desktopIMessageMessages.subtitle)}
+                  subtitle={
+                    imessage.status.enabled && imessage.status.iMessageAccount
+                      ? imessage.status.iMessageAccount
+                      : t(desktopIMessageMessages.subtitle)
+                  }
                   title={t(desktopIMessageMessages.label)}
                 />
               </li>

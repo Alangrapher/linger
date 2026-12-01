@@ -172,6 +172,7 @@ describe("DesktopIMessageCard", () => {
         fullDisk: "granted",
         messagesAutomation: "granted",
         iMessageSignedIn: "yes",
+        iMessageAccount: "bot@icloud.com",
         ready: true,
         bridge: "running",
       }),
@@ -180,6 +181,7 @@ describe("DesktopIMessageCard", () => {
     expect(screen.getByText("Installed")).toBeVisible();
     expect(screen.getAllByText("Allowed")).toHaveLength(2);
     expect(screen.getByText("Signed in")).toBeVisible();
+    expect(screen.getAllByText("bot@icloud.com")).toHaveLength(2);
   });
 
   it("checks again when the window regains focus", async () => {

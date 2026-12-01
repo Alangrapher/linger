@@ -236,6 +236,7 @@ export interface IMessageStatus {
   readonly fullDisk: IMessagePermissionState | "messagesNotSetUp";
   readonly messagesAutomation: IMessagePermissionState;
   readonly iMessageSignedIn: "yes" | "no" | "unknown";
+  readonly iMessageAccount?: string;
   readonly ready: boolean;
   readonly bridge: IMessageBridgeState;
 }
