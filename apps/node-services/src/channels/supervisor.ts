@@ -395,9 +395,7 @@ export class ChannelSupervisor {
       });
       return;
     }
-    if (runner.adapter.capabilities.supportsTyping) {
-      await runner.adapter.setTyping?.(true);
-    }
+    this.#setTypingBestEffort(runner, true);
   }
 
   async #drainOutbound(runner: ActiveRunner): Promise<void> {
@@ -545,9 +543,7 @@ export class ChannelSupervisor {
           : {}),
     });
 
-    if (caps.supportsTyping) {
-      await runner.adapter.setTyping?.(false);
-    }
+    this.#setTypingBestEffort(runner, false);
 
     for (const chunk of chunks) {
       const outcome = await this.#sendWithRetry(runner, chunk, event.room_seq);
@@ -640,6 +636,22 @@ export class ChannelSupervisor {
       return false;
     }
     return true;
+  }
+
+  #setTypingBestEffort(runner: ActiveRunner, active: boolean): void {
+    if (
+      !runner.adapter.capabilities.supportsTyping ||
+      !runner.adapter.setTyping
+    ) {
+      return;
+    }
+    try {
+      void Promise.resolve(runner.adapter.setTyping(active)).catch(
+        () => undefined,
+      );
+    } catch {
+      // Typing indicator is best-effort and must not block delivery.
+    }
   }
 
   async #sendWithRetry(runner: ActiveRunner, text: string, roomSeq: number) {

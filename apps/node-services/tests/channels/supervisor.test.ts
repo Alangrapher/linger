@@ -477,4 +477,82 @@ describe("ChannelSupervisor", () => {
 
     await supervisor.stop();
   });
+
+  it("delivers outbound text without waiting for a slow setTyping(false) call", async () => {
+    let releaseTyping!: () => void;
+    const typingBlocked = new Promise<void>((resolve) => {
+      releaseTyping = resolve;
+    });
+    const adapter = new FakeAdapter();
+    adapter.setTyping = async (active: boolean) => {
+      adapter.typing.push(active);
+      await typingBlocked;
+    };
+
+    const outboundPage: InternalIMChannelOutboundPage = {
+      room_id: "room_1",
+      another_me_actor_id: "act_am",
+      human_actor_id: "act_human",
+      latest_room_seq: 11,
+      has_more: false,
+      items: [
+        {
+          room_seq: 11,
+          event_type: "message_created",
+          message_id: "m_11",
+          author_actor_id: "act_am",
+          author_kind: "agent",
+          message_kind: "conversation",
+          raw_message: "Reply right away",
+        },
+      ],
+    };
+
+    const teamHub: ChannelsTeamHubClient = {
+      async listEnabledBindings() {
+        return [
+          {
+            id: "imc_1",
+            tenant_id: "ten_1",
+            account_id: "acc_1",
+            human_actor_id: "act_human",
+            provider: "wechat",
+            enabled: true,
+            credentials: { bot_token: "tok" },
+            config: { remote_user_id: "u@im.wechat" },
+            adapter_state: {},
+            another_me_actor_id: "act_am",
+            another_me_room_id: "room_1",
+            outbound_room_id: "room_1",
+            outbound_room_seq: 10,
+            runtime_status: "connected",
+          },
+        ];
+      },
+      async reportStatus() {},
+      async ingestInbound() {
+        return { accepted: true, kind: "message", room_id: "room_1" };
+      },
+      async listOutbound(_id, afterSeq) {
+        return {
+          ...outboundPage,
+          items: outboundPage.items.filter((ev) => ev.room_seq > afterSeq),
+        };
+      },
+    };
+
+    const supervisor = new ChannelSupervisor({
+      teamHub,
+      logger: silentLogger(),
+      createAdapter: () => adapter,
+    });
+    await supervisor.reconcile();
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(adapter.typing).toEqual([false]);
+    expect(adapter.sent.map((m) => m.text)).toEqual(["Reply right away"]);
+
+    releaseTyping();
+    await supervisor.stop();
+  });
 });

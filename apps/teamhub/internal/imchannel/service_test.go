@@ -483,3 +483,31 @@ func TestProjectRoomEventStripsFileSegments(t *testing.T) {
 		t.Fatalf("unexpected projected documents: %+v", ev.Documents)
 	}
 }
+
+func TestWakeAllRoomsDeduplicatesAndFallsBackToOutboundRoom(t *testing.T) {
+	fs := newFakeStore()
+	fs.anotherMeRoom = ""
+	fs.bindings["imc_1"] = store.ImChannelBinding{
+		ID: "imc_1", TenantID: "ten_1", AccountID: "acc_1",
+		HumanActorID: "act_1", Provider: "wechat", Enabled: true,
+		OutboundRoomID: pgtype.Text{String: "room_a", Valid: true},
+	}
+	fs.bindings["imc_2"] = store.ImChannelBinding{
+		ID: "imc_2", TenantID: "ten_1", AccountID: "acc_1",
+		HumanActorID: "act_1", Provider: "imessage", Enabled: true,
+		OutboundRoomID: pgtype.Text{String: "room_a", Valid: true},
+	}
+	fs.bindings["imc_disabled"] = store.ImChannelBinding{
+		ID: "imc_disabled", TenantID: "ten_1", AccountID: "acc_2",
+		HumanActorID: "act_2", Provider: "wechat", Enabled: false,
+		OutboundRoomID: pgtype.Text{String: "room_disabled", Valid: true},
+	}
+	fn := &fakeNode{}
+	svc := New(fs, &fakeCollab{}, &fakeDecisions{}, testSecretBox(t), fn, nil)
+
+	svc.WakeAllRooms(context.Background())
+
+	if len(fn.wakes) != 1 || fn.wakes[0] != "room_a" {
+		t.Fatalf("expected single wake for room_a, got %v", fn.wakes)
+	}
+}

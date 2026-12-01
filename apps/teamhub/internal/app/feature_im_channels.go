@@ -39,26 +39,60 @@ func (a *App) runIMChannelWakeLoop(ctx context.Context) {
 	}
 	sub := a.broker.Subscribe(realtime.HumanEventsTopic)
 	defer sub.Close()
+	driveIMChannelWakes(ctx, sub, a.imChannels.WakeRoom, a.imChannels.WakeAllRooms)
+}
+
+func driveIMChannelWakes(
+	ctx context.Context,
+	sub *realtime.Subscription,
+	wakeRoom func(context.Context, string),
+	wakeAll func(context.Context),
+) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-sub.Done():
 			return
-		case event := <-sub.Events():
-			if !strings.HasPrefix(event.Topic, "room:") {
+		case first := <-sub.Events():
+			rooms, reconcile := collectIMChannelWakeRooms(sub.Drain(first))
+			if reconcile {
+				wakeCtx, cancel := context.WithTimeout(ctx, imChannelWakeTimeout)
+				wakeAll(wakeCtx)
+				cancel()
 				continue
 			}
-			if event.Kind != "message.created" && event.Kind != "card.changed" && event.Kind != realtime.ReconcileKind {
-				continue
+			for _, roomID := range rooms {
+				wakeCtx, cancel := context.WithTimeout(ctx, imChannelWakeTimeout)
+				wakeRoom(wakeCtx, roomID)
+				cancel()
 			}
-			roomID := strings.TrimPrefix(event.Topic, "room:")
-			if roomID == "" {
-				continue
-			}
-			wakeCtx, cancel := context.WithTimeout(ctx, imChannelWakeTimeout)
-			a.imChannels.WakeRoom(wakeCtx, roomID)
-			cancel()
 		}
 	}
+}
+
+// collectIMChannelWakeRooms extracts unique Room IDs from a drained
+// HumanEventsTopic burst. Committed Room notifications carry Kind "room.event",
+// while LISTEN reconnects or queue collapses carry ReconcileKind.
+func collectIMChannelWakeRooms(events []realtime.Event) ([]string, bool) {
+	var rooms []string
+	var seen map[string]struct{}
+	for _, event := range events {
+		if event.Kind == realtime.ReconcileKind {
+			return nil, true
+		}
+		roomID, found := strings.CutPrefix(event.Topic, "room:")
+		if !found || roomID == "" || event.Kind != "room.event" {
+			continue
+		}
+		if seen == nil {
+			seen = make(map[string]struct{}, 1)
+		}
+		if _, dup := seen[roomID]; dup {
+			continue
+		}
+		seen[roomID] = struct{}{}
+		rooms = append(rooms, roomID)
+	}
+	return rooms, false
 }
