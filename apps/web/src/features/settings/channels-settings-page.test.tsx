@@ -170,6 +170,7 @@ describe("ChannelsSettingsPage", () => {
           fullDisk: "granted",
           messagesAutomation: "granted",
           iMessageSignedIn: "yes",
+          iMessageAccount: "mac@icloud.com",
           ready: true,
           bridge: "running",
         })),
@@ -195,6 +196,7 @@ describe("ChannelsSettingsPage", () => {
       const imessageRow = await screen.findByRole("button", {
         name: /iMessage/,
       });
+      expect(screen.getByText("mac@icloud.com")).toBeInTheDocument();
       fireEvent.click(imessageRow);
       expect(
         await screen.findByRole("switch", { name: "Use iMessage" }),

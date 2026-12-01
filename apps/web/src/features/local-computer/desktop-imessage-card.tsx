@@ -213,13 +213,15 @@ function SetupRows({
 
         <ChannelRow
           action={signedInAction}
-          description={t(
+          description={
             status.iMessageSignedIn === "yes"
-              ? m.signedInYesHint
-              : status.iMessageSignedIn === "no"
-                ? m.signedInNo
-                : m.signedInUnknown,
-          )}
+              ? (status.iMessageAccount ?? t(m.signedInYesHint))
+              : t(
+                  status.iMessageSignedIn === "no"
+                    ? m.signedInNo
+                    : m.signedInUnknown,
+                )
+          }
           title={t(m.signedIn)}
         />
       </div>
@@ -270,7 +272,11 @@ export function DesktopIMessageDetail({
         statusLabel={statusMeta.label}
         statusPending={statusMeta.pending}
         statusTone={statusMeta.tone}
-        subtitle={t(m.subtitle)}
+        subtitle={
+          status.enabled && status.iMessageAccount
+            ? status.iMessageAccount
+            : t(m.subtitle)
+        }
         switchDisabled={imessage.pending}
         switchLabel={t(m.useIMessage)}
         title={t(m.label)}

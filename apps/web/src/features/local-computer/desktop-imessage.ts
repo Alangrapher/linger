@@ -14,6 +14,7 @@ export interface DesktopIMessageStatus {
   readonly fullDisk: "granted" | "denied" | "unknown" | "messagesNotSetUp";
   readonly messagesAutomation: "granted" | "denied" | "unknown";
   readonly iMessageSignedIn: "yes" | "no" | "unknown";
+  readonly iMessageAccount?: string;
   readonly ready: boolean;
   readonly bridge:
     | "stopped"
