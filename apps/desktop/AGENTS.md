@@ -947,7 +947,13 @@ Gateway and runs Agents. The daemon exits with the app.
   stops only on a clear negative (turned off, no handles, imsg missing, a
   check denied, Messages not set up, iMessage signed out) and keeps running
   through a check that answered `unknown`. While iMessage is off the
-  Messages AppleScript probe never runs. The bridge restarts when the handles change (the
+  Messages AppleScript probe never runs. Handles usually come from pairing:
+  `act("start_pairing")` issues a 4-digit code (status `pairing`, ten
+  minutes, in memory only) and runs the bridge even with no handles; the
+  Settings page shows it as a QR `sms:` link to the Messages account with the
+  code in the text. The first one-to-one iMessage carrying the code as a word
+  from an unknown handle adds that handle and ends the pairing; the pairing
+  text itself is not posted. Turning iMessage off or the code expiring ends it. The bridge restarts when the handles change (the
   stored reply chat and pending card are forgotten in between) and on
   `server.changed` / `server.moved`, which drops the old connection and reconnects.
   Turning iMessage off deletes `state.json`, so turning it on again starts at the

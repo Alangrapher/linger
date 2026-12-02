@@ -1,5 +1,9 @@
-import { Add01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
-import { useState, type FormEvent, type ReactNode } from "react";
+import {
+  Add01Icon,
+  Cancel01Icon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { FormFeedback } from "@/components/ui/form-feedback";
@@ -11,7 +15,10 @@ import {
   ChannelRow,
   type ChannelStatusTone,
 } from "@/features/settings/channel-card";
+import { QrCodeGraphic } from "@/features/settings/qr-code-graphic";
+import { commonMessages } from "@/i18n/common.messages";
 import { useT } from "@/i18n/use-translation";
+import { cn } from "@/lib/cn";
 
 import {
   useDesktopIMessage,
@@ -89,145 +96,254 @@ export function DesktopIMessageCard() {
   return <DesktopIMessageDetail imessage={imessage} status={imessage.status} />;
 }
 
-function ReadyLabel({ label }: { label: string }) {
-  return <span className="text-xs font-medium text-app-success">{label}</span>;
+type StepState = "done" | "now" | "later";
+
+interface SetupStep {
+  readonly done: boolean;
+  readonly title: string;
+  readonly detail?: string;
+  readonly action?: ReactNode;
 }
 
-function SetupRows({
+// The checks still to pass, one at a time: only the first open step offers
+// its action, so the next thing to do is always clear.
+function SetupSteps({ steps }: { steps: readonly SetupStep[] }) {
+  const t = useT();
+  const current = steps.findIndex((step) => !step.done);
+  if (current === -1) return null;
+  return (
+    <ol
+      aria-label={t(m.setup)}
+      className="rounded-2xl bg-card py-1.5 shadow-outline"
+    >
+      {steps.map((step, index) => {
+        const state: StepState = step.done
+          ? "done"
+          : index === current
+            ? "now"
+            : "later";
+        return (
+          <li
+            aria-current={state === "now" ? "step" : undefined}
+            className={cn(
+              "flex min-h-14 items-center gap-3 px-4 py-2.5",
+              state === "later" && "opacity-50",
+            )}
+            key={step.title}
+          >
+            <span
+              className={cn(
+                "grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums",
+                state === "done" &&
+                  "bg-[var(--app-status-success-surface)] text-app-success",
+                state === "now" && "bg-foreground text-background",
+                state === "later" && "bg-muted text-muted-foreground",
+              )}
+            >
+              {state === "done" ? (
+                <Icon icon={Tick02Icon} size={13} />
+              ) : (
+                index + 1
+              )}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-foreground">
+                {step.title}
+              </p>
+              {state === "now" && step.detail ? (
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {step.detail}
+                </p>
+              ) : null}
+            </div>
+            {state === "now" && step.action ? (
+              <div className="shrink-0">{step.action}</div>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function setupSteps(
+  status: DesktopIMessageStatus,
+  imessage: DesktopIMessage,
+  t: T,
+): SetupStep[] {
+  const automationDenied = status.messagesAutomation === "denied";
+  return [
+    {
+      done: status.runtime === "ready",
+      title: t(m.component),
+      detail:
+        status.runtime === "failed"
+          ? t(RUNTIME_ERROR[status.runtimeError ?? "download_failed"])
+          : undefined,
+      action:
+        status.runtime === "failed" ? (
+          <Button
+            onClick={() => imessage.act("retry_install")}
+            size="compact"
+            tone="subtle"
+          >
+            {t(m.retry)}
+          </Button>
+        ) : (
+          <Spinner size={14} />
+        ),
+    },
+    {
+      done: status.fullDisk === "granted",
+      title: t(m.fullDisk),
+      detail:
+        status.fullDisk === "messagesNotSetUp"
+          ? t(m.messagesNotSetUp)
+          : undefined,
+      action: (
+        <Button
+          onClick={() => imessage.act("open_full_disk_settings")}
+          size="compact"
+          tone="subtle"
+        >
+          {t(m.openSettings)}
+        </Button>
+      ),
+    },
+    {
+      done: status.messagesAutomation === "granted",
+      title: t(m.controlMessages),
+      action: (
+        <Button
+          onClick={() =>
+            imessage.act(
+              automationDenied
+                ? "open_automation_settings"
+                : "request_automation",
+            )
+          }
+          size="compact"
+          tone="subtle"
+        >
+          {t(automationDenied ? m.openSettings : m.allow)}
+        </Button>
+      ),
+    },
+    {
+      done: status.iMessageSignedIn === "yes",
+      title: t(m.signInAgentAccount),
+    },
+  ];
+}
+
+// The person texts a one-time code from their iPhone: the QR opens Messages
+// addressed to Another Me with the text filled in, and the Mac adds the
+// handle it arrives from.
+function PairingPanel({
+  account,
   imessage,
-  status,
+  onAddManually,
+  pairing,
 }: {
+  account: string;
   imessage: DesktopIMessage;
-  status: DesktopIMessageStatus;
+  onAddManually: () => void;
+  pairing: DesktopIMessageStatus["pairing"];
 }) {
   const t = useT();
-  const automationDenied = status.messagesAutomation === "denied";
+  const [requested, setRequested] = useState(false);
+  useEffect(() => {
+    if (pairing || requested) return;
+    setRequested(true);
+    imessage.act("start_pairing");
+  }, [imessage, pairing, requested]);
 
-  let runtimeAction: ReactNode;
-  if (status.runtime === "ready") {
-    runtimeAction = <ReadyLabel label={t(m.installed)} />;
-  } else if (status.runtime === "installing") {
-    runtimeAction = (
-      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Spinner size={12} />
-        {t(m.installing)}
-      </span>
-    );
-  } else if (status.runtime === "failed") {
-    runtimeAction = (
-      <Button
-        className="px-3"
-        onClick={() => imessage.act("retry_install")}
-        size="compact"
-        tone="subtle"
-      >
-        {t(m.retry)}
-      </Button>
-    );
-  } else {
-    runtimeAction = (
-      <span className="text-xs text-muted-foreground">{t(m.notInstalled)}</span>
-    );
-  }
-
-  let signedInAction: ReactNode;
-  if (status.iMessageSignedIn === "yes") {
-    signedInAction = <ReadyLabel label={t(m.signedInYes)} />;
-  } else if (status.iMessageSignedIn === "no") {
-    signedInAction = (
-      <span className="text-xs font-medium text-app-warning">
-        {t(m.notSignedIn)}
-      </span>
-    );
-  } else {
-    signedInAction = (
-      <span className="text-xs text-muted-foreground">{t(m.pending)}</span>
-    );
-  }
-
+  const link = pairing
+    ? `sms:${account}&body=${encodeURIComponent(
+        t(m.pairingText, { code: pairing.code }),
+      )}`
+    : undefined;
   return (
-    <section aria-label={t(m.setup)}>
-      <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
-        {t(m.setup)}
-      </h3>
-      <div className="divide-y divide-border/60 rounded-2xl bg-card shadow-outline">
-        <ChannelRow
-          action={runtimeAction}
-          description={
-            status.runtime === "failed"
-              ? t(RUNTIME_ERROR[status.runtimeError ?? "download_failed"])
-              : t(m.componentHint)
-          }
-          title={t(m.component)}
+    <section className="flex flex-col items-center gap-4 rounded-2xl bg-card px-5 py-6 text-center shadow-outline sm:flex-row sm:items-center sm:text-left">
+      {link ? (
+        <QrCodeGraphic
+          className="size-40 shrink-0"
+          label={t(m.qrAlt)}
+          value={link}
         />
-
-        <ChannelRow
-          action={
-            status.fullDisk === "granted" ? (
-              <ReadyLabel label={t(m.allowed)} />
-            ) : (
-              <Button
-                className="px-3"
-                onClick={() => imessage.act("open_full_disk_settings")}
-                size="compact"
-                tone="subtle"
-              >
-                {t(m.openSettings)}
-              </Button>
-            )
-          }
-          description={t(
-            status.fullDisk === "messagesNotSetUp"
-              ? m.messagesNotSetUp
-              : m.fullDiskHint,
+      ) : (
+        <div className="grid size-40 shrink-0 place-items-center rounded-xl bg-muted">
+          {requested ? (
+            <Button
+              onClick={() => imessage.act("start_pairing")}
+              size="compact"
+              tone="subtle"
+            >
+              {t(m.refreshCode)}
+            </Button>
+          ) : (
+            <Spinner size={16} />
           )}
-          title={t(m.fullDisk)}
-        />
-
-        <ChannelRow
-          action={
-            status.messagesAutomation === "granted" ? (
-              <ReadyLabel label={t(m.allowed)} />
-            ) : (
-              <Button
-                className="px-3"
-                onClick={() =>
-                  imessage.act(
-                    automationDenied
-                      ? "open_automation_settings"
-                      : "request_automation",
-                  )
-                }
-                size="compact"
-                tone="subtle"
-              >
-                {t(automationDenied ? m.openSettings : m.allow)}
-              </Button>
-            )
-          }
-          description={t(
-            automationDenied ? m.automationDenied : m.automationHint,
-          )}
-          title={t(m.controlMessages)}
-        />
-
-        <ChannelRow
-          action={signedInAction}
-          description={
-            status.iMessageSignedIn === "yes"
-              ? (status.iMessageAccount ?? t(m.signedInYesHint))
-              : t(
-                  status.iMessageSignedIn === "no"
-                    ? m.signedInNo
-                    : m.signedInUnknown,
-                )
-          }
-          title={t(m.signedIn)}
-        />
+        </div>
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] font-medium text-foreground">
+          {t(m.pairingTitle)}
+        </p>
+        <Button
+          className="mt-2 -ml-2.5"
+          onClick={onAddManually}
+          size="compact"
+          tone="ghost"
+        >
+          {t(m.addManually)}
+        </Button>
       </div>
     </section>
   );
 }
+
+// Explains, before anything is set up, why Messages on this Mac needs an
+// Apple ID of Another Me's own and what that costs the person.
+function IMessageIntroDialog({
+  onCancel,
+  onContinue,
+}: {
+  onCancel: () => void;
+  onContinue: () => void;
+}) {
+  const t = useT();
+  return (
+    <ModalDialog
+      description={t(m.introBody)}
+      footer={
+        <>
+          <Button onClick={onCancel}>{t(commonMessages.cancel)}</Button>
+          <Button data-autofocus="" onClick={onContinue} tone="primary">
+            {t(m.continue)}
+          </Button>
+        </>
+      }
+      onClose={onCancel}
+      size="sm"
+      title={t(m.introTitle)}
+    >
+      <div className="space-y-3 px-5 pt-1 pb-2">
+        <FormFeedback tone="warning">{t(m.introCost)}</FormFeedback>
+        <a
+          className="inline-block text-sm font-medium text-app-link underline-offset-2 hover:underline"
+          href={APPLE_ID_URL}
+          rel="noreferrer"
+          target="_blank"
+        >
+          {t(m.createAppleId)}
+        </a>
+      </div>
+    </ModalDialog>
+  );
+}
+
+const APPLE_ID_URL = "https://account.apple.com/account";
 
 /** Dedicated iMessage channel detail view rendered inside Settings › Channels. */
 export function DesktopIMessageDetail({
@@ -239,6 +355,7 @@ export function DesktopIMessageDetail({
 }) {
   const t = useT();
   const [handlesOpen, setHandlesOpen] = useState(false);
+  const [introOpen, setIntroOpen] = useState(false);
   const statusMeta = iMessageStatusMeta(status, t);
   const generalError =
     imessage.error === "failed" ? t(ERROR.failed) : undefined;
@@ -246,10 +363,21 @@ export function DesktopIMessageDetail({
     imessage.error === "invalid_handle" || imessage.error === "too_many_handles"
       ? t(ERROR[imessage.error])
       : undefined;
+  const steps = setupSteps(status, imessage, t);
+  const setUp = steps.every((step) => step.done);
+  const account = status.iMessageAccount;
+  const ownAccount =
+    account !== undefined &&
+    status.handles.some(
+      (handle) => handle.toLowerCase() === account.toLowerCase(),
+    );
 
   const notice =
-    statusMeta.detail || generalError ? (
+    statusMeta.detail || generalError || ownAccount ? (
       <div className="space-y-2">
+        {ownAccount ? (
+          <FormFeedback tone="danger">{t(m.ownAccount)}</FormFeedback>
+        ) : null}
         {statusMeta.detail ? (
           <FormFeedback tone={statusMeta.tone === "danger" ? "danger" : "info"}>
             {statusMeta.detail}
@@ -261,52 +389,77 @@ export function DesktopIMessageDetail({
       </div>
     ) : undefined;
 
+  function toggle() {
+    if (status.enabled) void imessage.set({ enabled: false });
+    else if (status.handles.length === 0) setIntroOpen(true);
+    else void imessage.set({ enabled: true });
+  }
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <ChannelCard
         channel="imessage"
         dimmed={!status.enabled}
         enabled={status.enabled}
         notice={notice}
-        onToggle={() => void imessage.set({ enabled: !status.enabled })}
+        onToggle={toggle}
         statusLabel={statusMeta.label}
         statusPending={statusMeta.pending}
         statusTone={statusMeta.tone}
-        subtitle={
-          status.enabled && status.iMessageAccount
-            ? status.iMessageAccount
-            : t(m.subtitle)
-        }
+        subtitle={status.enabled ? account : undefined}
         switchDisabled={imessage.pending}
         switchLabel={t(m.useIMessage)}
         title={t(m.label)}
       />
 
-      {status.enabled ? (
-        <>
-          <section className="divide-y divide-border/60 rounded-2xl bg-card shadow-outline">
-            <ChannelRow
-              action={
-                <Button
-                  className="px-3"
-                  onClick={() => setHandlesOpen(true)}
-                  size="compact"
-                  tone="subtle"
-                >
-                  {t(m.manage)}
-                </Button>
-              }
-              description={
-                status.handles.length > 0
-                  ? status.handles.join(" · ")
-                  : t(m.handlesEmptyHint)
-              }
-              title={t(m.handlesLabel)}
-            />
-          </section>
+      {status.enabled && !setUp ? <SetupSteps steps={steps} /> : null}
 
-          <SetupRows imessage={imessage} status={status} />
-        </>
+      {status.enabled && setUp && status.handles.length === 0 ? (
+        account ? (
+          <PairingPanel
+            account={account}
+            imessage={imessage}
+            onAddManually={() => setHandlesOpen(true)}
+            pairing={status.pairing}
+          />
+        ) : (
+          <Button
+            className="self-start"
+            onClick={() => setHandlesOpen(true)}
+            size="compact"
+            tone="subtle"
+          >
+            {t(m.addManually)}
+          </Button>
+        )
+      ) : null}
+
+      {status.enabled && status.handles.length > 0 ? (
+        <section className="rounded-2xl bg-card shadow-outline">
+          <ChannelRow
+            action={
+              <Button
+                onClick={() => setHandlesOpen(true)}
+                size="compact"
+                tone="subtle"
+              >
+                {t(m.manage)}
+              </Button>
+            }
+            description={status.handles.join(" · ")}
+            title={t(m.handlesLabel)}
+          />
+        </section>
+      ) : null}
+
+      {introOpen ? (
+        <IMessageIntroDialog
+          onCancel={() => setIntroOpen(false)}
+          onContinue={() => {
+            setIntroOpen(false);
+            void imessage.set({ enabled: true });
+          }}
+        />
       ) : null}
 
       {handlesOpen && status.enabled ? (
@@ -382,7 +535,7 @@ function IMessageHandlesDialog({
         ) : null}
 
         {handles.length > 0 ? (
-          <div className="divide-y divide-border/60 rounded-xl border border-border/70">
+          <div className="rounded-xl bg-muted/50 py-1">
             {handles.map((handle) => (
               <div
                 className="flex items-center justify-between gap-3 px-3.5 py-2.5"

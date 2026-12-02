@@ -16,6 +16,9 @@ export interface DesktopIMessageStatus {
   readonly iMessageSignedIn: "yes" | "no" | "unknown";
   readonly iMessageAccount?: string;
   readonly ready: boolean;
+  // A one-time code the person texts from their phone; the handle it comes
+  // from is added. Present until it is used or expires.
+  readonly pairing?: { readonly code: string; readonly expiresAt: string };
   readonly bridge:
     | "stopped"
     | "starting"
@@ -49,7 +52,8 @@ export type DesktopIMessageAction =
   | "request_automation"
   | "open_full_disk_settings"
   | "open_automation_settings"
-  | "retry_install";
+  | "retry_install"
+  | "start_pairing";
 
 export interface DesktopIMessageApi {
   getStatus(): Promise<DesktopIMessageStatus>;

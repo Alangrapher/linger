@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+
 import type {
   IMessageAction,
   IMessageBridgeState,
@@ -32,6 +34,7 @@ export interface IMessageModuleOptions {
     selfHandles: () => readonly string[];
     executable: string;
     onState: (state: Exclude<IMessageBridgeState, "stopped">) => void;
+    pairing: IMessagePairingHooks;
   }) => IMessageBridge;
   // The bridge's stored cursors and reply target; changed only while no
   // bridge runs.
@@ -42,6 +45,17 @@ export interface IMessageBridge {
   start(): void;
   stop(): Promise<void>;
 }
+
+// How the bridge learns the active pairing code and reports the handle it
+// arrived from.
+export interface IMessagePairingHooks {
+  code(): string | undefined;
+  paired(handle: string): void;
+}
+
+// Long enough to pick up a phone and send; short enough that a code seen on
+// a screen does not stay usable.
+export const IMESSAGE_PAIRING_TTL_MS = 10 * 60_000;
 
 const UNCHECKED: IMessageChecks = {
   fullDisk: "unknown",
@@ -71,6 +85,8 @@ export class IMessageModule implements Module {
   // What the next stop must forget: the reply target after new handles, or
   // everything after the switch was turned off.
   #forget: "none" | "target" | "all" = "none";
+  #pairing: { code: string; expiresAt: number } | undefined;
+  #pairingTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: IMessageModuleOptions) {
     this.#options = options;
@@ -102,6 +118,7 @@ export class IMessageModule implements Module {
 
   async stop(): Promise<void> {
     for (const off of this.#unsubscribe.splice(0)) off();
+    this.#endPairing();
     this.#stopped = true;
     this.#bridgeChange = this.#bridgeChange.then(() => this.#stopBridge());
     await this.#bridgeChange;
@@ -118,6 +135,14 @@ export class IMessageModule implements Module {
       ...checks,
       ready: this.#ready(),
       bridge: this.#bridgeState,
+      ...(this.#pairing
+        ? {
+            pairing: {
+              code: this.#pairing.code,
+              expiresAt: new Date(this.#pairing.expiresAt).toISOString(),
+            },
+          }
+        : {}),
     };
   }
 
@@ -142,7 +167,7 @@ export class IMessageModule implements Module {
     const checks = this.#checks;
     if (
       !enabled ||
-      handles.length === 0 ||
+      (handles.length === 0 && !this.#pairing) ||
       this.#runtime !== "ready" ||
       checks.fullDisk === "denied" ||
       checks.fullDisk === "messagesNotSetUp" ||
@@ -150,6 +175,12 @@ export class IMessageModule implements Module {
       checks.iMessageSignedIn === "no"
     )
       return false;
+    if (this.#pairing && handles.length === 0)
+      return (
+        checks.fullDisk === "granted" &&
+        checks.messagesAutomation === "granted" &&
+        checks.iMessageSignedIn === "yes"
+      );
     return this.#ready() || this.#bridgeHandles !== "";
   }
 
@@ -176,6 +207,10 @@ export class IMessageModule implements Module {
           if (this.#bridge !== bridge) return;
           this.#bridgeState = state;
           this.#publish();
+        },
+        pairing: {
+          code: () => this.#pairing?.code,
+          paired: (handle) => this.#paired(handle),
         },
       });
       this.#bridge = bridge;
@@ -252,6 +287,7 @@ export class IMessageModule implements Module {
     if (JSON.stringify(handles) !== JSON.stringify(current.handles))
       ctx.log.info("imessage.handles_changed", { count: handles.length });
     if (enabled && !current.enabled) this.#install();
+    if (!enabled) this.#endPairing();
     if (!enabled && current.enabled) this.#forget = "all";
     else if (
       JSON.stringify(handles) !== JSON.stringify(current.handles) &&
@@ -281,7 +317,46 @@ export class IMessageModule implements Module {
       case "retry_install":
         this.#install();
         return this.status();
+      case "start_pairing":
+        this.#startPairing();
+        return this.status();
     }
+  }
+
+  // A fresh code for the person to text; the previous one stops working.
+  #startPairing(): void {
+    if (!this.#ctx!.config.get().imessage.enabled) return;
+    clearTimeout(this.#pairingTimer);
+    this.#pairing = {
+      code: String(randomInt(1000, 10_000)),
+      expiresAt: Date.now() + IMESSAGE_PAIRING_TTL_MS,
+    };
+    this.#pairingTimer = setTimeout(() => {
+      this.#endPairing();
+      this.#publish();
+    }, IMESSAGE_PAIRING_TTL_MS);
+    this.#pairingTimer.unref?.();
+    this.#ctx!.log.info("imessage.pairing_started", {});
+    this.#publish();
+  }
+
+  #endPairing(): void {
+    clearTimeout(this.#pairingTimer);
+    this.#pairingTimer = undefined;
+    this.#pairing = undefined;
+  }
+
+  // The code came back from a handle: it becomes one of the person's handles.
+  #paired(handle: string): void {
+    if (!this.#pairing) return;
+    this.#endPairing();
+    const { handles } = this.#ctx!.config.get().imessage;
+    this.#ctx!.log.info("imessage.paired", {});
+    const result = this.set({ handles: [...handles, handle] });
+    if (!result.ok)
+      this.#ctx!.log.warn("imessage.pairing_handle_rejected", {
+        code: result.code,
+      });
   }
 
   #install(): void {
