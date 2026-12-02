@@ -88,6 +88,7 @@ type OperationSpec struct {
 	BaseInstructions        *string
 	DeveloperInstructions   *string
 	TaskID                  string
+	RoomID                  string
 	ExecutionRunRef         string
 	RegistrationID          string
 	DaemonVersion           string

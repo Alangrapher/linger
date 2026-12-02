@@ -413,6 +413,12 @@ func (r ExecutionResolver) Resolve(ctx context.Context, command protocol.Command
 	if spec.MCPRelays == nil {
 		spec.MCPRelays = json.RawMessage(`[]`)
 	}
+	if view.View.SharedTaskScope != nil {
+		spec.RoomID = strings.TrimSpace(view.View.SharedTaskScope.OriginRoomID)
+		if spec.TaskID == "" {
+			spec.TaskID = strings.TrimSpace(view.View.SharedTaskScope.TaskID)
+		}
+	}
 	if views, ok := r.Views.(interface {
 		SharedTaskAccess(context.Context, string, string) (provider.SharedTaskAccess, error)
 	}); ok {

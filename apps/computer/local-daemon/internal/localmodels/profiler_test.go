@@ -16,14 +16,18 @@ import (
 func TestReadProfileConfigDefaultsAndOverrides(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	defaults := ReadProfileConfig(map[string]string{}, stateDir)
-	if defaults.Enabled {
-		t.Fatalf("Enabled = true, want false")
+	if !defaults.Enabled {
+		t.Fatalf("Enabled = false, want true by default on profiler branch")
 	}
 	if defaults.ProfileDir != filepath.Join(stateDir, "profiles") {
 		t.Fatalf("ProfileDir = %q, want %q", defaults.ProfileDir, filepath.Join(stateDir, "profiles"))
 	}
 	if defaults.CUDAGraphTrace != "node" || defaults.SampleMs != 10 {
 		t.Fatalf("unexpected defaults: %+v", defaults)
+	}
+	disabled := ReadProfileConfig(map[string]string{"LOCALMODELS_PROFILE": "0"}, stateDir)
+	if disabled.Enabled {
+		t.Fatalf("Enabled = true for LOCALMODELS_PROFILE=0, want false")
 	}
 
 	customDir := filepath.Join(t.TempDir(), "custom")
@@ -88,21 +92,23 @@ func TestProfilerRefcountLifecycleAndMultiAgentAppEvents(t *testing.T) {
 		OperationID:         "op-1",
 		AgentID:             "room-coordinator",
 		OperationKind:       "run.start",
-		ExecutionContextKey: `["meta","room-coordinator","task_web_audit_04"]`,
+		ExecutionContextKey: `["meta","room-coordinator","room","room_alpha_01"]`,
 		Provider:            "pi",
 		Model:               "qwen3-8b",
 		StartedAtUnixMs:     clockMs,
 	})
 	p.RecordPrepareTimings("op-1", PrepareProfileTimings{LocalModelMs: 4, StartMs: 6})
 
-	// Overlapping concurrent subagent joins without starting a duplicate capture.
+	// Overlapping concurrent Task alter_ego in the same Room joins without starting a duplicate capture.
 	p.BeginOperation(OperationProfileStart{
-		OperationID:     "op-2",
-		AgentID:         "code-analyst",
-		OperationKind:   "subagent.run",
-		Provider:        "pi",
-		Model:           "qwen3-8b",
-		StartedAtUnixMs: clockMs + 50,
+		OperationID:         "op-2",
+		AgentID:             "room-coordinator",
+		RoomID:              "room_alpha_01",
+		OperationKind:       "run.start",
+		ExecutionContextKey: `["alter_ego","room-coordinator","task_web_audit_04"]`,
+		Provider:            "pi",
+		Model:               "qwen3-8b",
+		StartedAtUnixMs:     clockMs + 50,
 	})
 
 	p.ObserveEvent("op-1", "room-coordinator", protocol.Event{
@@ -177,8 +183,14 @@ func TestProfilerRefcountLifecycleAndMultiAgentAppEvents(t *testing.T) {
 	if tc["agent_id"] != "browser-worker" || tc["parent_call_id"] != "c0" || int64(tc["called_at_unix_ms"].(float64)) != 1764600000084 || int64(tc["returned_at_unix_ms"].(float64)) != 1764600000138 {
 		t.Fatalf("unexpected tool_call causality/timestamps: %#v", tc)
 	}
+	if op1["context_kind"] != "meta" || op1["room_id"] != "room_alpha_01" {
+		t.Fatalf("unexpected op1 context/room: %#v", op1)
+	}
 	op2 := ops[1].(map[string]any)
-	if op2["parent_agent_id"] != "room-coordinator" {
-		t.Fatalf("op2 parent_agent_id = %v, want room-coordinator", op2["parent_agent_id"])
+	if op2["context_kind"] != "alter_ego" || op2["room_id"] != "room_alpha_01" || op2["task_id"] != "task_web_audit_04" {
+		t.Fatalf("unexpected op2 context/room/task: %#v", op2)
+	}
+	if op2["parent_agent_id"] != "room-coordinator" || op2["parent_operation_id"] != "op-1" {
+		t.Fatalf("op2 parent links = (%v, %v), want (room-coordinator, op-1)", op2["parent_agent_id"], op2["parent_operation_id"])
 	}
 }

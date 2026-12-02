@@ -206,6 +206,26 @@ func (d *Daemon) invokeModelWithLease(ctx context.Context, command protocol.Comm
 		envOverrides = map[string]string{"PI_CODING_AGENT_DIR": piDir}
 	}
 	reasoningEffort := d.resolveLocalPiThinkingLevel(command.RuntimeType, model, request.ReasoningEffort)
+	var profileOpID string
+	var invokeStartedMs int64
+	if d.profiler != nil && command.RuntimeType == "pi" {
+		profileOpID = "mi-" + entry.id
+		invokeStartedMs = time.Now().UnixMilli()
+		agentID := command.AgentID
+		if agentID == "" {
+			agentID = "bg-" + request.Mode
+		}
+		d.profiler.BeginOperation(localmodels.OperationProfileStart{
+			OperationID:     profileOpID,
+			AgentID:         agentID,
+			AgentRole:       "bg",
+			ContextKind:     "model_invoke",
+			OperationKind:   "model_invoke:" + request.Mode,
+			Provider:        command.RuntimeType,
+			Model:           model,
+			StartedAtUnixMs: invokeStartedMs,
+		})
+	}
 	result := d.modelInvoker.Invoke(ctx, provider.ModelInvokeRequest{
 		RuntimeType: command.RuntimeType, Model: model, Mode: request.Mode, ReasoningEffort: reasoningEffort,
 		Instructions: request.Instructions, Input: request.Input, OutputSchema: request.OutputSchema,
@@ -215,6 +235,33 @@ func (d *Daemon) invokeModelWithLease(ctx context.Context, command protocol.Comm
 		LocalEngine:        d.resolveLocalPiEngine(command.RuntimeType, model),
 		Environment:        envOverrides,
 	})
+	if profileOpID != "" {
+		respondedMs := time.Now().UnixMilli()
+		var usageIn, usageOut int64
+		if result.Usage != nil {
+			usageIn = result.Usage.InputTokens
+			usageOut = result.Usage.OutputTokens
+		}
+		payload := map[string]any{
+			"type":                 "model.responded",
+			"model":                model,
+			"started_at_unix_ms":   invokeStartedMs,
+			"responded_at_unix_ms": respondedMs,
+			"observed_at_unix_ms":  respondedMs,
+			"usage": map[string]int64{
+				"input":  usageIn,
+				"output": usageOut,
+			},
+		}
+		if encoded, err := json.Marshal(payload); err == nil {
+			d.profiler.ObserveEvent(profileOpID, command.AgentID, protocol.Event{
+				Type:    protocol.EventOperationEvent,
+				SentAt:  time.Now().UTC(),
+				Payload: encoded,
+			})
+		}
+		d.profiler.EndOperation(profileOpID, "model.invoked", result.Outcome)
+	}
 	return d.networkUnavailableModelInvoke(ctx, entry.id, command.RuntimeType, model, result)
 }
 

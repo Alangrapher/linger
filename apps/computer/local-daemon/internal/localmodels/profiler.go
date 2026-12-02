@@ -37,9 +37,11 @@ type ProfileConfig struct {
 
 // ReadProfileConfig parses LOCALMODELS_PROFILE* environment variables using the
 // provided environment snapshot and falls back to stateDir/profiles when unset.
+// On this dedicated profiling branch, profiling is enabled by default unless
+// explicitly disabled via LOCALMODELS_PROFILE=0|false|no|off.
 func ReadProfileConfig(env map[string]string, stateDir string) ProfileConfig {
 	rawEnabled := strings.ToLower(strings.TrimSpace(lookupEnvFold(env, "LOCALMODELS_PROFILE")))
-	enabled := rawEnabled == "1" || rawEnabled == "true" || rawEnabled == "yes" || rawEnabled == "on"
+	enabled := rawEnabled != "0" && rawEnabled != "false" && rawEnabled != "no" && rawEnabled != "off"
 
 	profileDir := strings.TrimSpace(lookupEnvFold(env, "LOCALMODELS_PROFILE_DIR"))
 	if profileDir == "" {
@@ -97,7 +99,11 @@ type OperationProfileStart struct {
 	OperationID         string
 	AgentID             string
 	AgentRole           string
+	ContextKind         string
+	RoomID              string
 	TaskID              string
+	DocumentID          string
+	ThreadName          string
 	OperationKind       string
 	ExecutionContextKey string
 	Provider            string
@@ -147,22 +153,27 @@ type capturedToolCall struct {
 }
 
 type capturedOperation struct {
-	OperationID     string                 `json:"operation_id"`
-	AgentID         string                 `json:"agent_id"`
-	AgentRole       string                 `json:"agent_role"`
-	TaskID          string                 `json:"task_id"`
-	ParentAgentID   string                 `json:"parent_agent_id,omitempty"`
-	OperationKind   string                 `json:"operation_kind"`
-	Provider        string                 `json:"provider"`
-	Model           string                 `json:"model,omitempty"`
-	StartedAtUnixMs int64                  `json:"started_at_unix_ms"`
-	EndedAtUnixMs   int64                  `json:"ended_at_unix_ms,omitempty"`
-	TerminalType    string                 `json:"terminal_type,omitempty"`
-	TerminalStatus  string                 `json:"terminal_status,omitempty"`
-	PrepareTimings  *PrepareProfileTimings `json:"prepare_timings,omitempty"`
-	ModelRequests   []capturedModelRequest `json:"model_requests,omitempty"`
-	ToolCalls       []*capturedToolCall    `json:"tool_calls,omitempty"`
-	openTools       map[string]*capturedToolCall
+	OperationID       string                 `json:"operation_id"`
+	AgentID           string                 `json:"agent_id"`
+	AgentRole         string                 `json:"agent_role"`
+	ContextKind       string                 `json:"context_kind,omitempty"`
+	RoomID            string                 `json:"room_id,omitempty"`
+	TaskID            string                 `json:"task_id"`
+	DocumentID        string                 `json:"document_id,omitempty"`
+	ThreadName        string                 `json:"thread_name,omitempty"`
+	ParentAgentID     string                 `json:"parent_agent_id,omitempty"`
+	ParentOperationID string                 `json:"parent_operation_id,omitempty"`
+	OperationKind     string                 `json:"operation_kind"`
+	Provider          string                 `json:"provider"`
+	Model             string                 `json:"model,omitempty"`
+	StartedAtUnixMs   int64                  `json:"started_at_unix_ms"`
+	EndedAtUnixMs     int64                  `json:"ended_at_unix_ms,omitempty"`
+	TerminalType      string                 `json:"terminal_type,omitempty"`
+	TerminalStatus    string                 `json:"terminal_status,omitempty"`
+	PrepareTimings    *PrepareProfileTimings `json:"prepare_timings,omitempty"`
+	ModelRequests     []capturedModelRequest `json:"model_requests,omitempty"`
+	ToolCalls         []*capturedToolCall    `json:"tool_calls,omitempty"`
+	openTools         map[string]*capturedToolCall
 }
 
 type refcountEvent struct {
@@ -174,6 +185,7 @@ type refcountEvent struct {
 
 type activeCapture struct {
 	opID        string
+	roomID      string
 	taskID      string
 	captureDir  string
 	startedAtMs int64
@@ -250,8 +262,8 @@ func (p *Profiler) BeginOperation(start OperationProfileStart) {
 	if agentID == "" {
 		agentID = "room-coordinator"
 	}
-	taskID := resolveTaskID(start)
-	role := inferAgentRole(start.AgentRole, start.OperationKind, agentID)
+	contextKind, roomID, taskID, documentID := parseExecutionContext(start)
+	role := inferAgentRole(start.AgentRole, contextKind, start.OperationKind, agentID)
 
 	var toStart *activeCapture
 	p.mu.Lock()
@@ -263,7 +275,11 @@ func (p *Profiler) BeginOperation(start OperationProfileStart) {
 		OperationID:     start.OperationID,
 		AgentID:         agentID,
 		AgentRole:       role,
+		ContextKind:     contextKind,
+		RoomID:          roomID,
 		TaskID:          taskID,
+		DocumentID:      documentID,
+		ThreadName:      strings.TrimSpace(start.ThreadName),
 		OperationKind:   start.OperationKind,
 		Provider:        start.Provider,
 		Model:           start.Model,
@@ -281,6 +297,7 @@ func (p *Profiler) BeginOperation(start OperationProfileStart) {
 		capDir := filepath.Join(p.config.ProfileDir, dirName)
 		capObj := &activeCapture{
 			opID:        start.OperationID,
+			roomID:      roomID,
 			taskID:      taskID,
 			captureDir:  capDir,
 			startedAtMs: nowMs,
@@ -297,9 +314,22 @@ func (p *Profiler) BeginOperation(start OperationProfileStart) {
 		p.capture = capObj
 		toStart = capObj
 	} else {
+		if p.capture.roomID == "" && roomID != "" {
+			p.capture.roomID = roomID
+		}
+		if contextKind == "alter_ego" && roomID != "" {
+			for _, existing := range p.capture.ops {
+				if existing.ContextKind == "meta" && existing.RoomID == roomID {
+					op.ParentOperationID = existing.OperationID
+					op.ParentAgentID = existing.AgentID
+					break
+				}
+			}
+		}
 		if op.ParentAgentID == "" && role == "subagent" && len(p.capture.ops) > 0 {
 			for _, existing := range p.capture.ops {
 				if existing.AgentID != "" && existing.AgentID != agentID {
+					op.ParentOperationID = existing.OperationID
 					op.ParentAgentID = existing.AgentID
 					break
 				}
@@ -538,6 +568,7 @@ func (p *Profiler) stopAndExportCapture(capObj *activeCapture) {
 	payload := map[string]any{
 		"schema":             "localmodels.profiler-app-events/v1",
 		"op_id":              capObj.opID,
+		"room_id":            capObj.roomID,
 		"task_id":            capObj.taskID,
 		"model":              capObj.model,
 		"started_at_unix_ms": capObj.startedAtMs,
@@ -588,27 +619,70 @@ func (p *Profiler) stopAndExportCapture(capObj *activeCapture) {
 	)
 }
 
-func resolveTaskID(start OperationProfileStart) string {
-	if trimmed := strings.TrimSpace(start.TaskID); trimmed != "" {
-		return trimmed
-	}
+func parseExecutionContext(start OperationProfileStart) (contextKind, roomID, taskID, documentID string) {
+	contextKind = strings.TrimSpace(start.ContextKind)
+	roomID = strings.TrimSpace(start.RoomID)
+	taskID = strings.TrimSpace(start.TaskID)
+	documentID = strings.TrimSpace(start.DocumentID)
+
 	raw := strings.TrimSpace(start.ExecutionContextKey)
 	if strings.HasPrefix(raw, "[") {
 		var parts []string
 		if json.Unmarshal([]byte(raw), &parts) == nil && len(parts) > 0 {
-			return strings.Join(parts[max(0, len(parts)-2):], ":")
+			switch parts[0] {
+			case "meta":
+				if contextKind == "" {
+					contextKind = "meta"
+				}
+				if len(parts) >= 4 && parts[2] == "room" && roomID == "" {
+					roomID = strings.TrimSpace(parts[3])
+				} else if len(parts) >= 3 && taskID == "" {
+					taskID = strings.TrimSpace(parts[len(parts)-1])
+				}
+			case "alter_ego":
+				if contextKind == "" {
+					contextKind = "alter_ego"
+				}
+				if len(parts) >= 3 && taskID == "" {
+					taskID = strings.TrimSpace(parts[2])
+				}
+			case "document":
+				if contextKind == "" {
+					contextKind = "document"
+				}
+				if len(parts) >= 3 && documentID == "" {
+					documentID = strings.TrimSpace(parts[2])
+				}
+			}
 		}
 	}
-	if raw != "" {
-		return sanitizeSegment(raw, 40)
+	if taskID == "" {
+		switch {
+		case documentID != "":
+			taskID = "doc:" + documentID
+		case roomID != "":
+			taskID = "room:" + roomID
+		case raw != "":
+			taskID = sanitizeSegment(raw, 40)
+		default:
+			taskID = "op-" + sanitizeSegment(start.OperationID, 12)
+		}
 	}
-	return "op-" + sanitizeSegment(start.OperationID, 12)
+	return contextKind, roomID, taskID, documentID
 }
 
-func inferAgentRole(explicit, kind, agentID string) string {
+func inferAgentRole(explicit, contextKind, kind, agentID string) string {
 	switch strings.ToLower(strings.TrimSpace(explicit)) {
 	case "main", "subagent", "bg":
 		return strings.ToLower(strings.TrimSpace(explicit))
+	}
+	switch contextKind {
+	case "meta":
+		return "main"
+	case "alter_ego", "document":
+		return "subagent"
+	case "model_invoke":
+		return "bg"
 	}
 	lower := strings.ToLower(agentID)
 	if strings.Contains(lower, "memory") || strings.Contains(lower, "bg") {

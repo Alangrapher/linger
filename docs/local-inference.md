@@ -154,10 +154,11 @@ engine.</sub>
 
 ## Developer profiling (Windows + CUDA)
 
-For local debugging on Windows + NVIDIA CUDA hosts, engineers can capture a unified
-app + daemon + host contention + GPU/CPU timeline without exposing any user-facing setting.
+On Windows + NVIDIA CUDA hosts, this branch captures a unified Room/Task + daemon +
+host contention + GPU/CPU timeline by default whenever `nsys` is available (no
+environment variable required). Set `LOCALMODELS_PROFILE=0` to disable profiling.
 
-Enable it in `lev9/.env` (loaded into desktop development via `scripts/with-local-env.mjs`):
+Optional overrides in `lev9/.env` (or the host environment):
 
 ```env
 LOCALMODELS_PROFILE=1
@@ -166,13 +167,13 @@ LOCALMODELS_PROFILE_CUDA_GRAPH=node
 LOCALMODELS_PROFILE_SAMPLE_MS=10
 ```
 
-Optional overrides:
+Additional overrides:
 
 - `LOCALMODELS_PROFILE_DIR`: capture directory root (defaults to `<LOCALMODELS_STATE>/profiles`).
 - `LOCALMODELS_PROFILE_NSYS_BIN`: explicit path to `nsys.exe` when not in `PATH` or default Program Files locations.
 
-When `LOCALMODELS_PROFILE=1` is active:
+When profiling is active:
 
 1. Starting a Windows local engine (`strata-poly.exe` or `llama-server.exe`) wraps the process under an idle `nsys launch --session-new=...` session (falling back cleanly to unprofiled execution if `nsys` is not found).
-2. During active local Operations, `linger-computer-daemon` refcounts concurrent activity (`0 -> 1` starts `nsys` + the 10 ms process-tree telemetry sampler; `1 -> 0` stops capture and exports asynchronously off the critical path).
-3. Each completed capture writes `.nsys-rep`, `<op>.perfetto.json`, `<op>.speedscope.json`, and an offline interactive `<op>.report.html` showing per-agent lanes, system CPU/RAM/page-faults/VRAM counters, CUDA kernels, and CPU stack frames.
+2. During active Room (`meta`), Task (`alter_ego`), Document (`document`), and background `model_invoke` (`bg`) activity, `linger-computer-daemon` refcounts concurrent waves (`0 -> 1` starts `nsys` + the 10 ms process-tree telemetry sampler; `1 -> 0` stops capture and exports asynchronously off the critical path).
+3. Each completed capture writes `.nsys-rep`, `<op>.perfetto.json`, `<op>.speedscope.json`, and an offline interactive `<op>.report.html` showing per-Room/Task/background agent lanes with causality arrows, system CPU/RAM/page-faults/VRAM/PCIe/DRAM counters, CUDA kernels, and CPU stack frames.

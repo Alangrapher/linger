@@ -69,6 +69,9 @@ func (d *Daemon) startAcceptedOperation(ctx context.Context, command protocol.Co
 			d.profiler.BeginOperation(localmodels.OperationProfileStart{
 				OperationID:         command.OperationID,
 				AgentID:             command.AgentID,
+				RoomID:              spec.RoomID,
+				TaskID:              spec.TaskID,
+				ThreadName:          spec.ThreadName,
 				OperationKind:       command.OperationKind,
 				ExecutionContextKey: command.ExecutionContextKey,
 				Provider:            spec.Provider,
