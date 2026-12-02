@@ -54,6 +54,7 @@ PWSH_ARCHIVE = f"PowerShell-{PWSH_VERSION}-win-x64.zip"
 PWSH_SHA256 = "7d871531806eb1646264e4bbabd9f0c30c23355591bc756bb9909448c29ae166"
 PWSH_ARCHIVE_ENTRY = "Linger/resources/runtime/pwsh/pwsh.exe"
 PWSH_DEFAULT_MIRROR = "https://github.com/PowerShell/PowerShell/releases/download/"
+CREATEPROCESS_MANIFEST_RESOURCE_ID = 1
 LONG_PATH_AWARE_TAG = "{http://schemas.microsoft.com/SMI/2016/WindowsSettings}longPathAware"
 
 
@@ -113,8 +114,8 @@ def extract_pe_manifests(data):
     for type_id, sub1 in iter_directory(rsrc_base):
         if type_id != 24 or not (sub1 & 0x80000000):
             continue
-        for _, sub2 in iter_directory(rsrc_base + (sub1 & 0x7FFFFFFF)):
-            if not (sub2 & 0x80000000):
+        for res_id, sub2 in iter_directory(rsrc_base + (sub1 & 0x7FFFFFFF)):
+            if res_id != CREATEPROCESS_MANIFEST_RESOURCE_ID or not (sub2 & 0x80000000):
                 continue
             for _, leaf in iter_directory(rsrc_base + (sub2 & 0x7FFFFFFF)):
                 if leaf & 0x80000000:
@@ -139,7 +140,9 @@ def verify_long_path_manifest(exe_path):
     except (ValueError, UnicodeDecodeError) as error:
         sys.exit(f"{os.path.basename(exe_path)}: invalid PE manifest ({error})")
     if not manifests:
-        sys.exit(f"{os.path.basename(exe_path)} has no embedded RT_MANIFEST resource")
+        sys.exit(
+            f"{os.path.basename(exe_path)} has no embedded RT_MANIFEST resource (ID {CREATEPROCESS_MANIFEST_RESOURCE_ID})"
+        )
     for xml_text in manifests:
         try:
             root = ET.fromstring(xml_text)

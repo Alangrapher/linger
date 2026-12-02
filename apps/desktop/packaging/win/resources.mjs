@@ -134,21 +134,18 @@ function toArrayBuffer(buffer) {
 }
 
 /**
- * Patches embedded RT_MANIFEST entries in-place on a resedit ResourceEntry list,
- * preserving each entry's id, language, and codepage.
+ * Patches embedded RT_MANIFEST (ID 1) entries in-place on a resedit
+ * ResourceEntry list, preserving each entry's id, language, and codepage.
+ * Fails closed when CREATEPROCESS_MANIFEST_RESOURCE_ID (1) is absent.
  */
 export function patchManifestEntries(entries) {
-  const primary = entries.filter(
+  const targets = entries.filter(
     (entry) =>
       entry.type === RT_MANIFEST &&
       entry.id === CREATEPROCESS_MANIFEST_RESOURCE_ID,
   );
-  const targets =
-    primary.length > 0
-      ? primary
-      : entries.filter((entry) => entry.type === RT_MANIFEST);
   if (targets.length === 0) {
-    throw new Error("Executable has no embedded RT_MANIFEST resource");
+    throw new Error("Executable has no embedded RT_MANIFEST resource (ID 1)");
   }
   for (const entry of targets) {
     const currentXml = toBuffer(entry.bin).toString("utf8");

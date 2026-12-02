@@ -19,8 +19,8 @@ def load_module(name, relative_path):
     return module
 
 
-def build_minimal_pe(manifest_bytes):
-    """Builds a minimal PE32+ image with an optional RT_MANIFEST (24/1/1033)."""
+def build_minimal_pe(manifest_bytes, resource_id=1):
+    """Builds a minimal PE32+ image with an optional RT_MANIFEST (24/<resource_id>/1033)."""
     dos = bytearray(0x80)
     dos[0:2] = b"MZ"
     struct.pack_into("<I", dos, 0x3C, 0x80)
@@ -33,7 +33,7 @@ def build_minimal_pe(manifest_bytes):
         struct.pack_into("<H", rsrc, 14, 1)
         struct.pack_into("<II", rsrc, 16, 24, 0x80000000 | 24)
         struct.pack_into("<H", rsrc, 24 + 14, 1)
-        struct.pack_into("<II", rsrc, 24 + 16, 1, 0x80000000 | 48)
+        struct.pack_into("<II", rsrc, 24 + 16, resource_id, 0x80000000 | 48)
         struct.pack_into("<H", rsrc, 48 + 14, 1)
         struct.pack_into("<II", rsrc, 48 + 16, 1033, 72)
         struct.pack_into("<IIII", rsrc, 72, rsrc_rva + manifest_offset, len(manifest_bytes), 0, 0)
@@ -124,6 +124,22 @@ class WindowsManifestPackagingTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as stopped:
             self.win.verify_long_path_manifest(disabled_flag)
         self.assertIn("longPathAware", str(stopped.exception))
+
+    def test_verify_long_path_manifest_rejects_non_id_1_manifest_resource(self):
+        dll_manifest_only = os.path.join(self.root, "dll-manifest-id-2.exe")
+        xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">'
+            b'<application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>'
+            b'<longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>'
+            b'</windowsSettings></application>'
+            b'</assembly>'
+        )
+        with open(dll_manifest_only, "wb") as out:
+            out.write(build_minimal_pe(xml, resource_id=2))
+        with self.assertRaises(SystemExit) as stopped:
+            self.win.verify_long_path_manifest(dll_manifest_only)
+        self.assertIn("no embedded RT_MANIFEST", str(stopped.exception))
 
 
 if __name__ == "__main__":

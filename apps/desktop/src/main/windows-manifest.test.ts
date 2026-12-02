@@ -190,7 +190,24 @@ describe("patchManifestEntries", () => {
       },
     ];
     expect(() => patchManifestEntries(entries)).toThrow(
-      "no embedded RT_MANIFEST",
+      "no embedded RT_MANIFEST resource (ID 1)",
     );
+  });
+
+  it("fails closed when only a non-ID-1 RT_MANIFEST entry exists", () => {
+    const dllManifestBin = toArrayBuffer(ELECTRON_MANIFEST);
+    const entries: PeResourceEntry[] = [
+      {
+        type: RT_MANIFEST,
+        id: 2,
+        lang: 1033,
+        codepage: 0,
+        bin: dllManifestBin,
+      },
+    ];
+    expect(() => patchManifestEntries(entries)).toThrow(
+      "no embedded RT_MANIFEST resource (ID 1)",
+    );
+    expect(entries[0]?.bin).toBe(dllManifestBin);
   });
 });
