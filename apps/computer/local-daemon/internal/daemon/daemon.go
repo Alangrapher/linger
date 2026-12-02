@@ -32,6 +32,15 @@ type SelfUpdater interface {
 	ConnectionFailed(err error, failure transport.ConnectionFailure)
 }
 
+// OperationProfiler captures collaborative Windows + CUDA developer profiles across active
+// local-model Operations when enabled by LOCALMODELS_PROFILE.
+type OperationProfiler interface {
+	BeginOperation(start localmodels.OperationProfileStart)
+	RecordPrepareTimings(operationID string, timings localmodels.PrepareProfileTimings)
+	ObserveEvent(operationID, agentID string, event protocol.Event)
+	EndOperation(operationID, terminalType, status string)
+}
+
 type Options struct {
 	ControlPlane        transport.ControlPlane
 	IdentityStore       transport.IdentityStore
@@ -90,6 +99,8 @@ type Options struct {
 	DownloadSourceFile string
 	// DownloadSourceEnv is the environment whose SIMPLEX_REGION overrides a saved preference.
 	DownloadSourceEnv map[string]string
+	// Profiler optionally records refcounted developer traces across local Operations.
+	Profiler OperationProfiler
 }
 
 type OperationResolver interface {
@@ -273,6 +284,7 @@ type Daemon struct {
 	localSpeech        LocalSpeechLibrary
 	localTts           LocalTtsLibrary
 	modelSource        ModelSourceManager
+	profiler           OperationProfiler
 	// dialNetwork opens and closes one connection for the reachability check
 	// after a failed model call; nil dials for real.
 	dialNetwork func(ctx context.Context, network, address string) error
@@ -414,6 +426,7 @@ func New(options Options) (*Daemon, error) {
 		modelSource:           options.ModelSource,
 		downloadSourceFile:    options.DownloadSourceFile,
 		downloadSourceEnv:     options.DownloadSourceEnv,
+		profiler:              options.Profiler,
 		welcomeRefreshStagger: defaultWelcomeRefreshStagger,
 		contextDispatchLimit:  defaultContextDispatchLimit,
 		retryDelay:            defaultRetryDelay(options.RetryDelay),

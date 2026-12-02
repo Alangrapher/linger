@@ -564,6 +564,17 @@ func run(args []string) (resultErr error) {
 		}
 		return catalogs
 	}
+	localProfiler := localmodels.NewProfiler(localmodels.ProfilerOptions{
+		Tool:        localModelsTool,
+		Environment: baseProviderEnvironment,
+		StateDir:    localModelsStateDir,
+		DaemonPID:   os.Getpid(),
+	})
+	var operationProfiler daemon.OperationProfiler
+	if localProfiler != nil {
+		defer localProfiler.Close()
+		operationProfiler = localProfiler
+	}
 	codexModelSessions := &provider.CodexSessions{Root: filepath.Join(computer.StateDirectory, "model-invoke", "codex-sessions")}
 	antigravityModelSessions := &provider.AntigravitySessions{Root: filepath.Join(computer.StateDirectory, "model-invoke", "antigravity-sessions")}
 	antigravityHome, _ := localworkspace.AntigravitySourceHome(providerEnvironment)
@@ -614,6 +625,7 @@ func run(args []string) (resultErr error) {
 		LocalSpeech:         localSpeech,
 		LocalTts:            localTts,
 		ModelSource:         modelSource,
+		Profiler:            operationProfiler,
 		ModelInvoker: provider.ModelInvoker{
 			TempBase:            operationTempBase,
 			StableWorkDir:       filepath.Join(computer.StateDirectory, "model-invoke", "work"),

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/linger/mcpproxy"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/localmodels"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/protocol"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
 )
@@ -64,6 +65,17 @@ func (d *Daemon) startAcceptedOperation(ctx context.Context, command protocol.Co
 	var failureCode string
 	var modelLoadFailed bool
 	if err == nil {
+		if d.profiler != nil && spec.Provider == "pi" {
+			d.profiler.BeginOperation(localmodels.OperationProfileStart{
+				OperationID:         command.OperationID,
+				AgentID:             command.AgentID,
+				OperationKind:       command.OperationKind,
+				ExecutionContextKey: command.ExecutionContextKey,
+				Provider:            spec.Provider,
+				Model:               spec.Model,
+				StartedAtUnixMs:     time.Now().UnixMilli(),
+			})
+		}
 		// Off the admission lock: a gateway that must be mounted again
 		// probes the endpoint first.
 		gatewayStartedAt := time.Now()
@@ -182,6 +194,16 @@ func (d *Daemon) startAcceptedOperation(ctx context.Context, command protocol.Co
 		}
 		d.admissionMu.Unlock()
 		if err == nil {
+			if d.profiler != nil && spec.Provider == "pi" {
+				d.profiler.RecordPrepareTimings(command.OperationID, localmodels.PrepareProfileTimings{
+					MCPProxiesMs:   mcpProxiesMs,
+					ModelGatewayMs: gatewayMs,
+					LocalModelMs:   localModelMs,
+					CompactWaitMs:  compactWaitMs,
+					ProviderJoinMs: providerJoinMs,
+					StartMs:        startMs,
+				})
+			}
 			logTiming("started")
 			d.awaitOperation(ctx, command, spec, execution.Result)
 			return

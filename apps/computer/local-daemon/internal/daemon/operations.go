@@ -139,6 +139,9 @@ func (d *Daemon) finishOperation(ctx context.Context, command protocol.Command, 
 	}
 	d.activeMu.Unlock()
 	d.deliverRecordedOperationEvent(context.WithoutCancel(ctx), terminal)
+	if d.profiler != nil {
+		d.profiler.EndOperation(command.OperationID, terminalType, result.Status)
+	}
 	d.activeMu.Lock()
 	delete(d.activeOperations, command.OperationID)
 	d.activeMu.Unlock()

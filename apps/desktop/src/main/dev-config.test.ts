@@ -162,6 +162,28 @@ describe("resolveDevSession", () => {
     expect(session.electronEnv.LINGER_SERVER_URL).toBeUndefined();
     expect(session.electronEnv.LINGER_CHECKOUT).toBe(repoRoot);
   });
+
+  it("preserves LOCALMODELS_PROFILE developer settings into electronEnv", () => {
+    const repoRoot = "/work/linger";
+    const session = resolveDevSession(parseDevArgs([]), {
+      repoRoot,
+      env: {
+        LOCALMODELS_PROFILE: "1",
+        LOCALMODELS_PROFILE_EXPORT: "html,perfetto,speedscope",
+        LOCALMODELS_PROFILE_CUDA_GRAPH: "node",
+        LOCALMODELS_PROFILE_SAMPLE_MS: "10",
+      },
+      platform: "win32",
+      arch: "x64",
+      exists: () => true,
+    });
+    expect(session.electronEnv.LOCALMODELS_PROFILE).toBe("1");
+    expect(session.electronEnv.LOCALMODELS_PROFILE_EXPORT).toBe(
+      "html,perfetto,speedscope",
+    );
+    expect(session.electronEnv.LOCALMODELS_PROFILE_CUDA_GRAPH).toBe("node");
+    expect(session.electronEnv.LOCALMODELS_PROFILE_SAMPLE_MS).toBe("10");
+  });
 });
 
 describe("classifyWatchEvent", () => {

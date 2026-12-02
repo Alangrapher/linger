@@ -18,6 +18,7 @@ import {
   buildTeamhubCli,
   desktopEsbuildConfigs,
 } from "./build-steps.mjs";
+import { localEnvironment } from "../../../scripts/with-local-env.mjs";
 import {
   classifyWatchEvent,
   DEV_USAGE,
@@ -113,7 +114,8 @@ async function main() {
     return;
   }
 
-  const session = resolveDevSession(options, { repoRoot, env: process.env });
+  const env = localEnvironment(repoRoot, true);
+  const session = resolveDevSession(options, { repoRoot, env });
   if (options.dryRun) {
     const summary = {
       mode: session.mode,
