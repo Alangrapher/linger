@@ -37,6 +37,7 @@ import { imessageChunks, imessageText } from "./imessage-text.js";
 import type {
   IMessageTransport,
   IMsgAttachment,
+  IMsgChatInfo,
   IMsgMessage,
   IMsgSendOptions,
   IMsgSendTarget,
@@ -44,11 +45,6 @@ import type {
 import type { Logger } from "./log.js";
 
 export { parseNumberedAnswer };
-
-// Every text the channel sends starts with this. Messages to one's own Apple
-// ID come back as a new inbound row with a new GUID, so the prefix is the
-// only way to tell the channel's own texts from the person's.
-export const OUTBOUND_PREFIX = "[Linger] ";
 
 export type BridgeState =
   | "starting"
@@ -136,23 +132,49 @@ function inboundAttachments(
   return out;
 }
 
+// Strips Messages account/URI prefixes ("E:", "P:", "mailto:", "tel:") before
+// normalizing as an iMessage handle.
+export function normalizeAccountHandle(
+  raw: string | undefined,
+): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .trim()
+    .replace(/^(?:[EP]:|mailto:|tel:)/i, "")
+    .trim();
+  return cleaned ? normalizeIMessageHandle(cleaned) : undefined;
+}
+
 // Which Messages rows become the person's own Messages in their iMessage
-// Channel Room: new one-to-one texts or attachments from one of their handles
-// that the channel did not send itself.
+// Channel Room: new one-to-one texts or attachments from one of their allowed
+// external handles, excluding rows from or sent to this Mac's own signed-in
+// iMessage account (same-account self-chat is not supported).
 export function admitInbound(
   message: IMsgMessage,
   handles: readonly string[],
+  selfHandles: ReadonlySet<string> | readonly string[] = [],
 ): Admission {
   if (message.type) return { accept: false, reason: "mutation" };
   if (message.is_group !== false) return { accept: false, reason: "group" };
   if (message.is_from_me !== false) return { accept: false, reason: "from_me" };
   const raw = message.sender?.trim() ? message.sender : message.chat_identifier;
-  const sender = raw ? normalizeIMessageHandle(raw) : undefined;
+  const sender = normalizeAccountHandle(raw);
+  const chatPeer = normalizeAccountHandle(message.chat_identifier);
+  const localDestination = normalizeAccountHandle(
+    message.destination_caller_id,
+  );
+  const self = new Set<string>();
+  for (const entry of selfHandles) {
+    const normalized = normalizeAccountHandle(entry);
+    if (normalized) self.add(normalized);
+  }
+  const isSelf = (handle: string | undefined): boolean =>
+    Boolean(handle && (handle === localDestination || self.has(handle)));
+  if (isSelf(sender) || isSelf(chatPeer))
+    return { accept: false, reason: "self_account" };
   if (!sender || !handles.includes(sender))
     return { accept: false, reason: "unknown_sender" };
   const text = (message.text ?? "").trim();
-  if (text.startsWith(OUTBOUND_PREFIX))
-    return { accept: false, reason: "own_echo" };
   const attachments = inboundAttachments(message.attachments);
   if (!text && attachments.length === 0)
     return { accept: false, reason: "empty" };
@@ -348,6 +370,9 @@ export interface IMessageChannelOptions {
   readonly teamhub: IMessageTeamHub;
   readonly store: ChannelStore;
   readonly handles: readonly string[];
+  // Handles belonging to this Mac's signed-in Messages iMessage account(s);
+  // messages from or outbound targets matching these are excluded.
+  readonly selfHandles?: readonly string[] | (() => readonly string[]);
   // The Chat in the web app, for cards answered there.
   readonly chatUrl: (roomId: string) => string | undefined;
   // The Document page in the web app, used as fallback when a file cannot be
@@ -458,8 +483,13 @@ export class IMessageChannel {
   #humanActorId: string | undefined;
   #sessionExpired = false;
   #queue: IMsgMessage[] = [];
-  // chat_id -> service, for this process.
-  readonly #services = new Map<number, string | undefined>();
+  // chat_id -> metadata, for this process.
+  readonly #chats = new Map<number, IMsgChatInfo | undefined>();
+  // Normalized handles belonging to this Mac's own iMessage account(s), learned
+  // from chat.db metadata and inbound rows so cross-alias self-chats are skipped.
+  readonly #learnedSelfHandles = new Set<string>();
+  readonly #selfChats = new Set<number>();
+  #localHandlesLoaded = false;
   readonly #pendingCleanups = new Set<() => Promise<void>>();
   readonly #cleanupTimers = new Set<NodeJS.Timeout>();
   #highestSeen: number;
@@ -724,10 +754,62 @@ export class IMessageChannel {
     }
   }
 
-  #target(): IMsgSendTarget | undefined {
+  #recordSelfHandle(raw: string | undefined): void {
+    const normalized = normalizeAccountHandle(raw);
+    if (normalized) this.#learnedSelfHandles.add(normalized);
+  }
+
+  #knownSelfHandles(): Set<string> {
+    const self = new Set<string>(this.#learnedSelfHandles);
+    const configured =
+      typeof this.#options.selfHandles === "function"
+        ? this.#options.selfHandles()
+        : (this.#options.selfHandles ?? []);
+    for (const raw of configured) {
+      const normalized = normalizeAccountHandle(raw);
+      if (normalized) self.add(normalized);
+    }
+    return self;
+  }
+
+  async #ensureLocalHandlesLoaded(): Promise<void> {
+    if (this.#localHandlesLoaded || !this.#options.transport.localHandles)
+      return;
+    const handles = await this.#options.transport.localHandles();
+    if (!handles) return;
+    this.#localHandlesLoaded = true;
+    for (const handle of handles) this.#recordSelfHandle(handle);
+  }
+
+  #markSelfChat(chatId: number): void {
+    this.#selfChats.add(chatId);
+    if (this.#options.store.get().replyChatId === chatId) {
+      this.#options.store.update({ replyChatId: undefined });
+    }
+  }
+
+  async #target(): Promise<IMsgSendTarget | undefined> {
+    await this.#ensureLocalHandlesLoaded();
     const chatId = this.#options.store.get().replyChatId;
-    if (chatId !== undefined) return { chatId };
-    const handle = this.#options.handles[0];
+    if (chatId !== undefined) {
+      if (!this.#selfChats.has(chatId)) {
+        const info = await this.#chatInfo(chatId);
+        if (info !== "failed") {
+          this.#recordSelfHandle(info?.accountLogin);
+          this.#recordSelfHandle(info?.lastAddressedHandle);
+          const peer = normalizeAccountHandle(info?.identifier);
+          if (peer && this.#knownSelfHandles().has(peer)) {
+            this.#markSelfChat(chatId);
+          } else {
+            return { chatId };
+          }
+        } else {
+          return { chatId };
+        }
+      }
+    }
+    const self = this.#knownSelfHandles();
+    const handle = this.#options.handles.find((item) => !self.has(item));
     return handle ? { to: handle } : undefined;
   }
 
@@ -739,7 +821,7 @@ export class IMessageChannel {
       message.message_kind !== "conversation"
     )
       return;
-    const target = this.#target();
+    const target = await this.#target();
     if (!target) {
       log.warn("imessage.send_no_target", { room_seq: roomSeq });
       return;
@@ -771,7 +853,7 @@ export class IMessageChannel {
     store.update({ inFlightSeq: roomSeq, pendingCard: null });
     let sent = true;
     for (const chunk of chunks) {
-      if (!(await this.#sendOne(target, `${OUTBOUND_PREFIX}${chunk}`))) {
+      if (!(await this.#sendOne(target, chunk))) {
         sent = false;
         break;
       }
@@ -814,7 +896,7 @@ export class IMessageChannel {
       const fallbackText = isReachableExternalUrl(link)
         ? t(m.openDocument, { name: doc.label, link })
         : t(m.openDocumentInApp, { name: doc.label });
-      return this.#sendOne(target, `${OUTBOUND_PREFIX}${fallbackText}`);
+      return this.#sendOne(target, fallbackText);
     };
     if (!teamhub.downloadDocument) return fallback("unsupported");
     const downloaded = await teamhub.downloadDocument(
@@ -854,9 +936,9 @@ export class IMessageChannel {
     } catch {
       return fallback("stage_failed");
     }
-    // Sending with the bot prefix caption gives imsg reliable text-based
-    // receipt verification and prevents self-chat echo loops.
-    const ok = await this.#sendOne(target, `${OUTBOUND_PREFIX}${safeName}`, {
+    // Sending with the filename caption gives imsg reliable text-based
+    // receipt verification.
+    const ok = await this.#sendOne(target, safeName, {
       file: staged.filePath,
     });
     this.#scheduleCleanup(staged.cleanup);
@@ -947,8 +1029,16 @@ export class IMessageChannel {
 
   async #inbound(message: IMsgMessage): Promise<Step> {
     const { store, teamhub, log, handles } = this.#options;
-    const admission = admitInbound(message, handles);
+    this.#recordSelfHandle(message.destination_caller_id);
+    if (message.is_from_me === false) await this.#ensureLocalHandlesLoaded();
+    const admission = admitInbound(message, handles, this.#knownSelfHandles());
     if (!admission.accept) {
+      if (
+        admission.reason === "self_account" &&
+        typeof message.chat_id === "number"
+      ) {
+        this.#markSelfChat(message.chat_id);
+      }
       log.info("imessage.inbound_skipped", {
         rowid: message.id,
         reason: admission.reason,
@@ -956,9 +1046,27 @@ export class IMessageChannel {
       store.update({ rowid: message.id });
       return "done";
     }
-    const service = await this.#chatService(admission.chatId);
-    if (service === "failed") return "retry";
-    if (service?.toLowerCase() !== "imessage") {
+    const chat = await this.#chatInfo(admission.chatId);
+    if (chat === "failed") return "retry";
+    this.#recordSelfHandle(chat?.accountLogin);
+    this.#recordSelfHandle(chat?.lastAddressedHandle);
+    const sender = normalizeAccountHandle(
+      message.sender?.trim() ? message.sender : message.chat_identifier,
+    );
+    const chatPeer = normalizeAccountHandle(
+      chat?.identifier ?? message.chat_identifier,
+    );
+    const self = this.#knownSelfHandles();
+    if ((sender && self.has(sender)) || (chatPeer && self.has(chatPeer))) {
+      if (admission.chatId !== undefined) this.#markSelfChat(admission.chatId);
+      log.info("imessage.inbound_skipped", {
+        rowid: message.id,
+        reason: "self_account",
+      });
+      store.update({ rowid: message.id });
+      return "done";
+    }
+    if (chat?.service?.toLowerCase() !== "imessage") {
       // SMS and other services are not end-to-end iMessage; only iMessage
       // chats reach Another Me.
       log.info("imessage.inbound_skipped", {
@@ -999,7 +1107,7 @@ export class IMessageChannel {
           ),
         });
         for (const chunk of imessageChunks(outcome.nextPrompt)) {
-          await this.#sendOne(pending.chatTarget, `${OUTBOUND_PREFIX}${chunk}`);
+          await this.#sendOne(pending.chatTarget, chunk);
         }
         return done();
       }
@@ -1091,15 +1199,17 @@ export class IMessageChannel {
     return "done";
   }
 
-  async #chatService(
+  async #chatInfo(
     chatId: number | undefined,
-  ): Promise<string | undefined | "failed"> {
+  ): Promise<IMsgChatInfo | undefined | "failed"> {
     if (chatId === undefined) return undefined;
-    if (this.#services.has(chatId)) return this.#services.get(chatId);
+    if (this.#chats.has(chatId)) return this.#chats.get(chatId);
     try {
-      const service = await this.#options.transport.chatService(chatId);
-      this.#services.set(chatId, service);
-      return service;
+      const info = this.#options.transport.chatInfo
+        ? await this.#options.transport.chatInfo(chatId)
+        : { service: await this.#options.transport.chatService(chatId) };
+      this.#chats.set(chatId, info);
+      return info;
     } catch {
       this.#options.log.warn("imessage.chat_lookup_failed", {});
       return "failed";
@@ -1141,7 +1251,7 @@ export class IMessageChannel {
         : isReachableExternalUrl(link)
           ? t(m.answerFailed, { link })
           : t(m.answerFailedInApp);
-    await this.#sendOne(pending.chatTarget, `${OUTBOUND_PREFIX}${failText}`);
+    await this.#sendOne(pending.chatTarget, failText);
     return "done";
   }
 

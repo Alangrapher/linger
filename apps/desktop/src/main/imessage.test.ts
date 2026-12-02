@@ -163,6 +163,7 @@ describe("IMessageModule bridge", () => {
     const events: string[] = [];
     const bridges: {
       handles: readonly string[];
+      selfHandles: () => readonly string[];
       start: ReturnType<typeof vi.fn>;
       stop: ReturnType<typeof vi.fn>;
       onState: (state: "running" | "signed_out") => void;
@@ -182,9 +183,10 @@ describe("IMessageModule bridge", () => {
         clear: () => events.push("clear"),
         resetTarget: () => events.push("resetTarget"),
       },
-      createBridge: ({ handles, onState }) => {
+      createBridge: ({ handles, selfHandles, onState }) => {
         const bridge = {
           handles,
+          selfHandles,
           start: vi.fn(),
           stop: vi.fn(async () => {
             events.push(`stop ${String(bridges.indexOf(bridge))}`);
@@ -273,6 +275,15 @@ describe("IMessageModule bridge", () => {
     expect(f.bridges[1]!.handles).toEqual(["a@b.co", "+14155550100"]);
     // The reply target is forgotten between the stop and the new start.
     expect(f.events).toEqual(["resetTarget", "stop 0", "resetTarget"]);
+    f.current.checks = {
+      ...ALL_GRANTED,
+      iMessageAccount: "bot@icloud.com · +14155550199",
+    };
+    await f.module.refresh();
+    expect(f.bridges[1]!.selfHandles()).toEqual([
+      "bot@icloud.com",
+      "+14155550199",
+    ]);
     await f.host.stop("quit");
     expect(f.bridges[1]!.stop).toHaveBeenCalledOnce();
     expect(f.bridges).toHaveLength(2);
