@@ -12,9 +12,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestTeamHubRuntime } from "@/test/teamhub-test-runtime";
 import { teamHubErrorResponse } from "@/test/teamhub-test-server";
 import { TeamHubRuntimeProvider } from "@/features/teamhub/teamhub-runtime";
+import {
+  VoiceControlContext,
+  type VoiceControlContextValue,
+} from "@/features/rooms/voice-control/voice-control-context";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useVoiceMediaPolicy } from "@/features/rooms/voice-control/use-voice-media-policy";
-import { VoiceModeControls, type VoiceModeTarget } from "./voice-mode-controls";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  VoiceModeControls,
+  VoiceWaveform,
+  waveformBarCount,
+  type VoiceModeTarget,
+} from "./voice-mode-controls";
 import type { VoiceModePresentation } from "./voice-mode-presentation";
 import {
   useOptionalVoiceModeSession,
@@ -34,6 +45,7 @@ const transport = vi.hoisted(() => ({
     | undefined
     | ((microphone: VoiceModeMicrophone | undefined) => void),
   level: undefined as undefined | ((level: number) => void),
+  silence: undefined as undefined | ((silent: boolean) => void),
   setMuted: vi.fn<(muted: boolean) => Promise<void>>(async () => undefined),
 }));
 const pip = vi.hoisted(() => ({
@@ -49,10 +61,12 @@ vi.mock("./voice-mode-transport", () => ({
     receive: (event: VoiceModeEvent) => void;
     microphone: (microphone: VoiceModeMicrophone | undefined) => void;
     level: (level: number) => void;
+    onSilenceChange?: (silent: boolean) => void;
   }) => {
     transport.receive = input.receive;
     transport.microphone = input.microphone;
     transport.level = input.level;
+    transport.silence = input.onSilenceChange;
     await transport.open();
     return {
       commit: transport.commit,
@@ -720,5 +734,305 @@ describe("Voice Mode without a voice key", () => {
     } finally {
       window.localStorage.removeItem(liveModeStorageKey("tenant-northstar"));
     }
+  });
+
+  it("mentions free Local Speech in the cold-start tooltip when local speech is available", () => {
+    const runtime = createTestTeamHubRuntime();
+    render(
+      <TeamHubRuntimeProvider runtime={runtime}>
+        <VoiceModeSessionProvider>
+          <VoiceModeControls
+            disabled={false}
+            empty
+            policy={{
+              local_speech_available: true,
+              local_speech_enabled: true,
+              voice_available: true,
+              voice_media_supported: false,
+            }}
+            prefix={{ body: "", documentReferences: [], mentions: [] }}
+            target={{ tenantId: "tenant-northstar", roomId: "room-another-me" }}
+          />
+        </VoiceModeSessionProvider>
+      </TeamHubRuntimeProvider>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Start Voice Mode" }),
+    ).toHaveAttribute(
+      "title",
+      "Voice Mode: enable free Local Speech or add an API key to start",
+    );
+  });
+
+  it("confirms via alertdialog before ending an active Meeting Recording", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-03T00:00:12.000Z"));
+    try {
+      const runtime = createTestTeamHubRuntime();
+      const leavePage = vi.fn(async () => undefined);
+      const hardware = {
+        captureState: {
+          capture: { created_at: "2026-12-03T00:00:00.000Z" },
+          status: "recording",
+        },
+        leavePage,
+        listenerStatus: "listening",
+      } as unknown as VoiceControlContextValue;
+      render(
+        <TeamHubRuntimeProvider runtime={runtime}>
+          <VoiceControlContext value={hardware}>
+            <VoiceModeSessionProvider>
+              <VoiceModeControls
+                disabled={false}
+                empty
+                policy={{
+                  voice_available: true,
+                  voice_media_supported: true,
+                }}
+                prefix={{ body: "", documentReferences: [], mentions: [] }}
+                target={{
+                  tenantId: "tenant-northstar",
+                  roomId: "room-another-me",
+                }}
+              />
+            </VoiceModeSessionProvider>
+          </VoiceControlContext>
+        </TeamHubRuntimeProvider>,
+      );
+
+      const trigger = screen.getByRole("button", { name: "Start Voice Mode" });
+      expect(
+        document.querySelector("[data-recording-active-dot]"),
+      ).not.toBeNull();
+      expect(trigger).toHaveAttribute(
+        "title",
+        "Meeting recording is active — click to choose whether to switch to Voice Mode",
+      );
+
+      fireEvent.click(trigger);
+      const dialog = screen.getByRole("alertdialog");
+      expect(dialog).toBeVisible();
+      const heading = within(dialog).getByRole("heading");
+      expect(heading).toHaveTextContent("0:12");
+      const keepButton = within(dialog).getByRole("button", {
+        name: "Keep recording",
+      });
+      const confirmInitial = within(dialog).getByRole("button", {
+        name: "End recording & start Voice Mode",
+      });
+      expect(keepButton).toHaveFocus();
+      expect(leavePage).not.toHaveBeenCalled();
+
+      // Moving focus to Confirm stays put across elapsed-clock ticks.
+      confirmInitial.focus();
+      expect(confirmInitial).toHaveFocus();
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(heading).toHaveTextContent("0:13");
+      expect(confirmInitial).toHaveFocus();
+
+      // Native <dialog> Escape cancels cleanly without stopping the recording.
+      fireEvent(
+        dialog,
+        new Event("cancel", { bubbles: false, cancelable: true }),
+      );
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(leavePage).not.toHaveBeenCalled();
+      expect(transport.open).not.toHaveBeenCalled();
+
+      // Confirming explicitly saves & ends the recording before starting Voice Mode.
+      vi.useRealTimers();
+      fireEvent.click(trigger);
+      const confirmButton = within(screen.getByRole("alertdialog")).getByRole(
+        "button",
+        { name: "End recording & start Voice Mode" },
+      );
+      expect(confirmButton).toHaveAttribute("data-voice-risk", "confirm");
+      fireEvent.click(confirmButton);
+      await waitFor(() => expect(leavePage).toHaveBeenCalledOnce());
+      await waitFor(() => expect(transport.open).toHaveBeenCalledOnce());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows silent-mic guidance and supports spoken voice_window mute/unmute in the target Room", async () => {
+    const { voiceWindowAction } = await import("./voice-ui-bridge");
+    const runtime = createTestTeamHubRuntime();
+    render(
+      <TeamHubRuntimeProvider runtime={runtime}>
+        <VoiceModeSessionProvider>
+          <BoundControls
+            target={{ tenantId: "tenant-northstar", roomId: "room-another-me" }}
+            empty
+            disabled={false}
+            onChange={vi.fn()}
+            onSend={vi.fn()}
+          />
+        </VoiceModeSessionProvider>
+      </TeamHubRuntimeProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Start Voice Mode" }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start Voice Mode" }));
+    await waitFor(() => expect(transport.open).toHaveBeenCalledOnce());
+    act(() => transport.microphone?.({ setMuted: transport.setMuted }));
+
+    // Spoken voice_window mute/unmute works while MiniWindow is hidden in the target Room.
+    expect(voiceWindowAction("mute")).toBe(true);
+    await waitFor(() => expect(transport.setMuted).toHaveBeenCalledWith(true));
+    expect(voiceWindowAction("unmute")).toBe(true);
+    await waitFor(() => expect(transport.setMuted).toHaveBeenCalledWith(false));
+    expect(voiceWindowAction("expand")).toBe(false);
+
+    // Silent-microphone detection renders guidance right below the composer controls.
+    act(() => transport.silence?.(true));
+    const banner = document.querySelector("[data-voice-silent-mic]");
+    expect(banner).not.toBeNull();
+    expect(banner).toHaveAttribute("role", "alert");
+    expect(banner!.textContent).toContain("microphone");
+  });
+
+  it("shows visible dictation status, elapsed timer, and Send now button", async () => {
+    const runtime = createTestTeamHubRuntime();
+    render(
+      <TeamHubRuntimeProvider runtime={runtime}>
+        <VoiceModeSessionProvider>
+          <BoundControls
+            target={{ tenantId: "tenant-northstar", roomId: "room-another-me" }}
+            empty
+            disabled={false}
+            onChange={vi.fn()}
+            onSend={vi.fn()}
+          />
+        </VoiceModeSessionProvider>
+      </TeamHubRuntimeProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Start Voice Mode" }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start Voice Mode" }));
+    await waitFor(() => expect(transport.open).toHaveBeenCalledOnce());
+    act(() => transport.microphone?.({ setMuted: transport.setMuted }));
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(/Listening/),
+    );
+
+    const elapsed = document.querySelector("[data-voice-elapsed]");
+    expect(elapsed).not.toBeNull();
+    expect(elapsed!.textContent).toMatch(/^\d+:\d{2}$/);
+    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+
+    act(() =>
+      transport.receive?.({
+        kind: "partial",
+        text: "Draft ready to send",
+        endOffsetMs: 100,
+      }),
+    );
+    const sendNow = screen.getByRole("button", { name: "Send now" });
+    expect(sendNow).toHaveAttribute("data-voice-risk", "never");
+    fireEvent.click(sendNow);
+    await waitFor(() => expect(transport.commit).toHaveBeenCalledOnce());
+  });
+
+  it("adapts waveform bar count to container width and hides bars below minimum width", () => {
+    expect(waveformBarCount(0)).toBe(0);
+    expect(waveformBarCount(28)).toBe(0);
+    expect(waveformBarCount(47)).toBe(0);
+    expect(waveformBarCount(48)).toBe(9);
+    expect(waveformBarCount(95)).toBe(19);
+    expect(waveformBarCount(400)).toBe(40);
+
+    let observerCallback: ResizeObserverCallback | undefined;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    const previousResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCallback = callback;
+      }
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = disconnect;
+    };
+
+    try {
+      const { container, unmount } = render(
+        <VoiceWaveform active level={0.6} phase="speaking" />,
+      );
+      const wave = container.querySelector('[data-phase="speaking"]');
+      expect(wave).not.toBeNull();
+      expect(observe).toHaveBeenCalledWith(wave);
+
+      // Squeezed mobile Speaking bar (~28px) collapses to 0 bars instead of a solid blob.
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 28 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(wave).toHaveAttribute("data-wave-hidden", "true");
+      expect(wave!.querySelectorAll("i")).toHaveLength(0);
+
+      // Narrow mobile Listening bar (~90px) renders cleanly separated bars.
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 90 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(wave).not.toHaveAttribute("data-wave-hidden");
+      expect(wave!.querySelectorAll("i")).toHaveLength(18);
+
+      // Desktop bar (~400px) caps at 40 bars.
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 400 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(wave!.querySelectorAll("i")).toHaveLength(40);
+
+      unmount();
+      expect(disconnect).toHaveBeenCalledOnce();
+    } finally {
+      globalThis.ResizeObserver = previousResizeObserver;
+    }
+  });
+
+  it("keeps mobile filled voice buttons non-overlapping (>=40px) and distinguishes speaking color from ink", () => {
+    const css = readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/features/rooms/chat/voice-mode/voice-mode.module.css",
+      ),
+      "utf8",
+    );
+    // Mobile (<767px) overrides .ui-button-icon-compact negative margins with 40px non-overlapping circles.
+    const mobileBlock = css.slice(css.indexOf("@media (max-width: 767px)"));
+    expect(mobileBlock).toContain(".panel .mute");
+    expect(mobileBlock).toContain(".panel .sound");
+    expect(mobileBlock).toContain(".panel .exit");
+    expect(mobileBlock).toContain("width: 40px;");
+    expect(mobileBlock).toContain("height: 40px;");
+    expect(mobileBlock).toContain("margin: 0;");
+
+    // Speaking wave and chip use the distinct accessible --app-info token instead of near-black --app-accent.
+    expect(css).toMatch(
+      /\.wave\[data-phase="speaking"\]\s*\{[^}]*color:\s*var\(--app-info\);/,
+    );
+    expect(css).toMatch(
+      /\.islandWave\[data-phase="speaking"\]\s*\{[^}]*color:\s*var\(--app-info\);/,
+    );
+    expect(css).toMatch(
+      /\.label\[data-tone="accent"\]\s*\{[^}]*color:\s*var\(--app-info\);/,
+    );
   });
 });
