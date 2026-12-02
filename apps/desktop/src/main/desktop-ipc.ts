@@ -126,6 +126,7 @@ const imessageActionInput = z.enum([
   "open_full_disk_settings",
   "open_automation_settings",
   "retry_install",
+  "start_pairing",
 ]);
 
 const view = (grant: WorkspaceGrant): WorkspaceGrantView => ({ ...grant });

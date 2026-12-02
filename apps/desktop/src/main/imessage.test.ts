@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { IMessageStatus } from "../shared/api.js";
-import { IMessageModule } from "./imessage.js";
+import {
+  IMESSAGE_PAIRING_TTL_MS,
+  IMessageModule,
+  type IMessageModuleOptions,
+} from "./imessage.js";
 import type { IMessageChecks } from "./imessage-permissions.js";
 import { IMsgRuntimeError } from "./imsg-runtime.js";
 import { EventBus } from "./modules.js";
@@ -19,6 +23,7 @@ const setup = async (
     ensure?: () => Promise<string>;
     checks?: IMessageChecks;
     enabled?: boolean;
+    createBridge?: IMessageModuleOptions["createBridge"];
   } = {},
 ) => {
   let installed = options.installed ?? false;
@@ -44,7 +49,9 @@ const setup = async (
     permissions,
     openExternal,
     channelState: { clear: () => {}, resetTarget: () => {} },
-    createBridge: () => ({ start: () => {}, stop: async () => {} }),
+    createBridge:
+      options.createBridge ??
+      (() => ({ start: () => {}, stop: async () => {} })),
   });
   const bus = new EventBus();
   const events: IMessageStatus[] = [];
@@ -64,6 +71,54 @@ const setup = async (
   await module.refresh();
   return { module, runtime, permissions, openExternal, events, checks };
 };
+
+describe("IMessageModule pairing", () => {
+  it("runs the bridge for a pairing code and adds the handle it came from", async () => {
+    const bridges: Parameters<IMessageModuleOptions["createBridge"]>[0][] = [];
+    const f = await setup({
+      installed: true,
+      enabled: true,
+      createBridge: (input) => {
+        bridges.push(input);
+        return { start: () => {}, stop: async () => {} };
+      },
+    });
+    await vi.waitFor(() => expect(f.module.status().runtime).toBe("ready"));
+    expect(bridges).toHaveLength(0);
+
+    const status = await f.module.act("start_pairing");
+    expect(status.pairing?.code).toMatch(/^\d{4}$/u);
+    await vi.waitFor(() => expect(bridges).toHaveLength(1));
+    expect(bridges[0]!.handles).toEqual([]);
+    expect(bridges[0]!.pairing.code()).toBe(status.pairing!.code);
+
+    bridges[0]!.pairing.paired("+14155550100");
+    expect(f.module.status().handles).toEqual(["+14155550100"]);
+    expect(f.module.status().pairing).toBeUndefined();
+    expect(bridges[0]!.pairing.code()).toBeUndefined();
+    await vi.waitFor(() => expect(bridges).toHaveLength(2));
+    expect(bridges[1]!.handles).toEqual(["+14155550100"]);
+  });
+
+  it("forgets a code that expired or a channel turned off", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = await setup({ installed: true, enabled: true });
+      await f.module.act("start_pairing");
+      expect(f.module.status().pairing).toBeDefined();
+      vi.advanceTimersByTime(IMESSAGE_PAIRING_TTL_MS);
+      expect(f.module.status().pairing).toBeUndefined();
+
+      await f.module.act("start_pairing");
+      f.module.set({ enabled: false });
+      expect(f.module.status().pairing).toBeUndefined();
+      await f.module.act("start_pairing");
+      expect(f.module.status().pairing).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("IMessageModule", () => {
   it("is ready only when enabled, installed, allowed and with a handle", async () => {

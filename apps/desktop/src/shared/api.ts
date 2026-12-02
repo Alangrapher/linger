@@ -239,6 +239,14 @@ export interface IMessageStatus {
   readonly iMessageAccount?: string;
   readonly ready: boolean;
   readonly bridge: IMessageBridgeState;
+  // A one-time code the person texts from their phone; the handle it arrives
+  // from is added. Present only until it is used or expires.
+  readonly pairing?: IMessagePairing;
+}
+
+export interface IMessagePairing {
+  readonly code: string;
+  readonly expiresAt: string;
 }
 
 export interface IMessagePatch {
@@ -258,7 +266,8 @@ export type IMessageAction =
   | "request_automation"
   | "open_full_disk_settings"
   | "open_automation_settings"
-  | "retry_install";
+  | "retry_install"
+  | "start_pairing";
 
 export interface LingerDesktopApi {
   readonly version: string;

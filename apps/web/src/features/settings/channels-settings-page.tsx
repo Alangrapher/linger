@@ -4,7 +4,7 @@ import {
   InformationCircleIcon,
 } from "@hugeicons/core-free-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import type { components } from "@linger/wire-contracts/teamhub-public/types";
 
@@ -32,7 +32,7 @@ import {
   type ChannelStatusTone,
 } from "./channel-card";
 import { channelsMessages } from "./channels.messages";
-import { encodeQrMatrix } from "./qr-code";
+import { QrCodeGraphic } from "./qr-code-graphic";
 
 type IMChannelBinding = components["schemas"]["IMChannelBinding"];
 type IMChannelListResponse = components["schemas"]["IMChannelListResponse"];
@@ -127,45 +127,6 @@ function bindingErrorHint(
         ? t(channelsMessages.errorGeneric)
         : undefined;
   }
-}
-
-function QrCodeGraphic({ value, label }: { value: string; label: string }) {
-  const matrix = useMemo(() => encodeQrMatrix(value), [value]);
-  const pathData = useMemo(() => {
-    if (!matrix) return "";
-    const parts: string[] = [];
-    for (let r = 0; r < matrix.size; r += 1) {
-      for (let c = 0; c < matrix.size; c += 1) {
-        if (matrix.modules[r * matrix.size + c]) {
-          parts.push(`M${String(c)},${String(r)}h1v1h-1z`);
-        }
-      }
-    }
-    return parts.join("");
-  }, [matrix]);
-
-  if (!matrix) return null;
-  const pad = 4;
-  const viewBox = `${String(-pad)} ${String(-pad)} ${String(matrix.size + pad * 2)} ${String(matrix.size + pad * 2)}`;
-
-  return (
-    <svg
-      aria-label={label}
-      className="h-52 w-52 rounded-xl border border-border bg-white p-2"
-      role="img"
-      shapeRendering="crispEdges"
-      viewBox={viewBox}
-    >
-      <rect
-        fill="#ffffff"
-        height={matrix.size + pad * 2}
-        width={matrix.size + pad * 2}
-        x={-pad}
-        y={-pad}
-      />
-      <path d={pathData} fill="#111111" />
-    </svg>
-  );
 }
 
 function WeChatPairingDialog({
@@ -762,9 +723,9 @@ export function ChannelsSettingsPage() {
                   statusPending={imessageStatus.pending}
                   statusTone={imessageStatus.tone}
                   subtitle={
-                    imessage.status.enabled && imessage.status.iMessageAccount
+                    imessage.status.enabled
                       ? imessage.status.iMessageAccount
-                      : t(desktopIMessageMessages.subtitle)
+                      : undefined
                   }
                   title={t(desktopIMessageMessages.label)}
                 />

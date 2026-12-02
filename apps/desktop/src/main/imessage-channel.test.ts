@@ -6,8 +6,10 @@ import {
   IMessageChannel,
   inboundIdempotencyKey,
   normalizeAccountHandle,
+  pairingSender,
   parseNumberedAnswer,
   type BridgeState,
+  type IMessageChannelOptions,
 } from "./imessage-channel.js";
 import type { ChannelState, ChannelStore } from "./imessage-state.js";
 import {
@@ -39,6 +41,25 @@ const row = (id: number, extra: Partial<IMsgMessage> = {}): IMsgMessage => ({
   chat_id: 7,
   text: `hello ${String(id)}`,
   ...extra,
+});
+
+describe("pairingSender", () => {
+  it("returns the handle a one-to-one text with the code came from", () => {
+    expect(pairingSender(row(1, { text: "Hi Another Me 4821" }), "4821")).toBe(
+      ME,
+    );
+    expect(pairingSender(row(2, { text: "4821" }), "4821")).toBe(ME);
+  });
+
+  it.each([
+    ["a longer number", { text: "48210" }],
+    ["another code", { text: "1234" }],
+    ["a group", { text: "4821", is_group: true }],
+    ["my own row", { text: "4821", is_from_me: true }],
+    ["an edit", { text: "4821", type: "edited" }],
+  ])("ignores %s", (_name, extra) => {
+    expect(pairingSender(row(3, extra), "4821")).toBeUndefined();
+  });
 });
 
 describe("admitInbound", () => {
@@ -368,6 +389,7 @@ const setup = (
     selfHandles?: readonly string[] | (() => readonly string[]);
     chatInfos?: Map<number, IMsgChatInfo | undefined | Error>;
     localHandles?: () => Promise<readonly string[] | undefined>;
+    pairing?: IMessageChannelOptions["pairing"];
   } = {},
 ) => {
   let state: ChannelState = options.state ?? {};
@@ -462,6 +484,7 @@ const setup = (
     store,
     handles: options.handles ?? [ME],
     ...(options.selfHandles ? { selfHandles: options.selfHandles } : {}),
+    ...(options.pairing ? { pairing: options.pairing } : {}),
     chatUrl: (roomId) => `https://linger.test/t/t1/rooms/${roomId}/chat`,
     log: silentLog,
     t: translator("en"),
@@ -500,6 +523,36 @@ const setup = (
     faults,
   };
 };
+
+describe("IMessageChannel pairing", () => {
+  it("reports the handle a pairing code came from without posting it", async () => {
+    const paired = vi.fn();
+    const f = setup({
+      handles: [],
+      pairing: { code: () => "4821", paired },
+    });
+    f.channel.start();
+    await f.running();
+    f.inbound(row(1, { text: "hello" }));
+    f.inbound(row(2, { text: "Hi Another Me 4821" }));
+    await vi.waitFor(() => expect(f.state().rowid).toBe(2));
+    expect(paired).toHaveBeenCalledExactlyOnceWith(ME);
+    expect(f.teamhub.postMessage).not.toHaveBeenCalled();
+    await f.channel.stop();
+  });
+
+  it("does not pair from an SMS chat", async () => {
+    const paired = vi.fn();
+    const f = setup({ handles: [], pairing: { code: () => "4821", paired } });
+    f.services.set(7, "SMS");
+    f.channel.start();
+    await f.running();
+    f.inbound(row(1, { text: "4821" }));
+    await vi.waitFor(() => expect(f.state().rowid).toBe(1));
+    expect(paired).not.toHaveBeenCalled();
+    await f.channel.stop();
+  });
+});
 
 describe("IMessageChannel inbound", () => {
   it("excludes same-account messages via Messages account, destination_caller_id, and chat metadata", async () => {

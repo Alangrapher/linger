@@ -17,6 +17,7 @@ import {
 
 import type { Translate } from "../i18n/language.js";
 import { normalizeIMessageHandle } from "./config.js";
+import type { IMessagePairingHooks } from "./imessage.js";
 import type { ChannelStore, PendingCard } from "./imessage-state.js";
 import {
   TeamHubStreamError,
@@ -198,6 +199,21 @@ export function admitInbound(
     ...(replyToGuid ? { replyToGuid } : {}),
     ...(replyToText ? { replyToText } : {}),
   };
+}
+
+// The handle a one-to-one text carrying the pairing code came from. The code
+// must stand as its own word, so a longer number that contains it does not
+// pair.
+export function pairingSender(
+  message: IMsgMessage,
+  code: string,
+): string | undefined {
+  if (message.type || message.is_group !== false) return undefined;
+  if (message.is_from_me !== false) return undefined;
+  const words = (message.text ?? "").split(/[^\p{L}\p{N}]+/u);
+  if (!words.includes(code)) return undefined;
+  const raw = message.sender?.trim() ? message.sender : message.chat_identifier;
+  return raw ? normalizeIMessageHandle(raw) : undefined;
 }
 
 // Ordered, deduplicated documents and attachments attached to an Agent Message.
@@ -387,6 +403,8 @@ export interface IMessageChannelOptions {
   // Handles belonging to this Mac's signed-in Messages iMessage account(s);
   // messages from or outbound targets matching these are excluded.
   readonly selfHandles?: readonly string[] | (() => readonly string[]);
+  // The pairing code to watch for, and where to report its sender.
+  readonly pairing?: IMessagePairingHooks;
   // The Chat in the web app, for cards answered there.
   readonly chatUrl: (roomId: string) => string | undefined;
   // The Document page in the web app, used as fallback when a file cannot be
@@ -1142,6 +1160,27 @@ export class IMessageChannel {
     this.#recordSelfHandle(message.destination_caller_id);
     if (message.is_from_me === false) await this.#ensureLocalHandlesLoaded();
     const admission = admitInbound(message, handles, this.#knownSelfHandles());
+    const code = this.#options.pairing?.code();
+    const pairedHandle =
+      !admission.accept && admission.reason === "unknown_sender" && code
+        ? pairingSender(message, code)
+        : undefined;
+    if (pairedHandle) {
+      const chat = await this.#chatInfo(
+        typeof message.chat_id === "number" ? message.chat_id : undefined,
+      );
+      if (chat === "failed") return "retry";
+      const fromThisAccount = this.#knownSelfHandles().has(
+        normalizeAccountHandle(pairedHandle) ?? pairedHandle,
+      );
+      if (chat?.service?.toLowerCase() === "imessage" && !fromThisAccount) {
+        // The pairing text only proves the handle; it is not a Message.
+        log.info("imessage.pairing_received", {});
+        store.update({ rowid: message.id });
+        this.#options.pairing!.paired(pairedHandle);
+        return "done";
+      }
+    }
     if (!admission.accept) {
       if (admission.reason === "from_me") {
         this.#matchOutboundEcho(message);

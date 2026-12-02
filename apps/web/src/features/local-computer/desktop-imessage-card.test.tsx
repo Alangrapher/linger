@@ -48,60 +48,99 @@ describe("DesktopIMessageCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("shows incomplete setup rows and triggers each action", async () => {
-    const { api } = install({
+  it("explains the Apple ID before turning iMessage on", async () => {
+    const { api } = install();
+    render(<DesktopIMessageCard />);
+    const toggle = await screen.findByRole("switch", { name: "Use iMessage" });
+    fireEvent.click(toggle);
+    expect(api.set).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("dialog", { name: "Give Another Me its own Apple ID" }),
+    ).toHaveTextContent("This Mac stops receiving your own iMessages.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(api.set).not.toHaveBeenCalled();
+
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(api.set).toHaveBeenCalledWith({ enabled: true });
+    await vi.waitFor(() => expect(toggle).toBeChecked());
+  });
+
+  it("offers only the next setup step", async () => {
+    const { api, push } = install({
       enabled: true,
       runtime: "failed",
       runtimeError: "checksum_mismatch",
     });
     render(<DesktopIMessageCard />);
-    expect(await screen.findByText("Messages on this Mac")).toBeInTheDocument();
-    expect(screen.getByText("Download damaged. Retry.")).toBeVisible();
-
+    const steps = await screen.findByRole("list", { name: "Setup" });
+    expect(steps).toHaveTextContent("Download damaged. Retry.");
+    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(api.act).toHaveBeenCalledWith("retry_install");
 
+    act(() => push({ ...STATUS, enabled: true, runtime: "ready" }));
     fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
     expect(api.act).toHaveBeenCalledWith("open_full_disk_settings");
 
-    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
-    expect(api.act).toHaveBeenCalledWith("request_automation");
-  });
-
-  it("follows pushed status and offers settings once automation is denied", async () => {
-    const { api, push } = install({ enabled: true });
-    render(<DesktopIMessageCard />);
-    await screen.findByText("Control Messages");
     act(() =>
       push({
         ...STATUS,
         enabled: true,
-        runtime: "installing",
+        runtime: "ready",
         fullDisk: "granted",
         messagesAutomation: "denied",
-        iMessageSignedIn: "no",
       }),
     );
-    expect(screen.getByText("Installing…")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
     expect(api.act).toHaveBeenCalledWith("open_automation_settings");
-    expect(
-      screen.getByText("Sign in to iMessage in the Messages app."),
-    ).toBeVisible();
   });
 
-  it("turns iMessage on through the desktop API and reveals setup and handles rows", async () => {
-    const { api } = install();
+  it("pairs a phone with a QR code once setup is done", async () => {
+    const ready = {
+      enabled: true,
+      runtime: "ready" as const,
+      fullDisk: "granted" as const,
+      messagesAutomation: "granted" as const,
+      iMessageSignedIn: "yes" as const,
+      iMessageAccount: "anotherme@icloud.com",
+    };
+    const { api, push } = install(ready);
     render(<DesktopIMessageCard />);
-    const toggle = await screen.findByRole("switch", { name: "Use iMessage" });
-    expect(toggle).not.toBeChecked();
-    expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
-    fireEvent.click(toggle);
-    expect(api.set).toHaveBeenCalledWith({ enabled: true });
-    await vi.waitFor(() => expect(toggle).toBeChecked());
-    expect(screen.getByRole("button", { name: "Open Settings" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Manage" })).toBeVisible();
+    await vi.waitFor(() =>
+      expect(api.act).toHaveBeenCalledWith("start_pairing"),
+    );
+    expect(screen.queryByRole("list", { name: "Setup" })).toBeNull();
+
+    act(() =>
+      push({
+        ...STATUS,
+        ...ready,
+        pairing: { code: "4821", expiresAt: "2026-12-02T10:00:00Z" },
+      }),
+    );
+    expect(
+      screen.getByRole("img", { name: "QR code to message Another Me" }),
+    ).toBeVisible();
+
+    // An expired code turns the QR into a refresh button.
+    act(() => push({ ...STATUS, ...ready }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(api.act).toHaveBeenLastCalledWith("start_pairing");
+
+    act(() =>
+      push({
+        ...STATUS,
+        ...ready,
+        handles: ["+14155550100"],
+        bridge: "running",
+      }),
+    );
+    expect(screen.getByText("+14155550100")).toBeVisible();
+    expect(
+      screen.queryByRole("img", { name: "QR code to message Another Me" }),
+    ).toBeNull();
   });
 
   it("manages handles in a dialog without a redundant footer button", async () => {
@@ -178,10 +217,8 @@ describe("DesktopIMessageCard", () => {
       }),
     );
     expect(screen.getByText("Connected")).toBeVisible();
-    expect(screen.getByText("Installed")).toBeVisible();
-    expect(screen.getAllByText("Allowed")).toHaveLength(2);
-    expect(screen.getByText("Signed in")).toBeVisible();
-    expect(screen.getAllByText("bot@icloud.com")).toHaveLength(2);
+    expect(screen.getByText("bot@icloud.com")).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Setup" })).toBeNull();
   });
 
   it("checks again when the window regains focus", async () => {
