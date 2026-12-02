@@ -740,17 +740,29 @@ Gateway and runs Agents. The daemon exits with the app.
   the window shows can still stop: its supervisor restarts it, and the
   desktop resumes it like a launch when it does not answer
   (`local_server.unreachable_resume` with `trigger`): at once on
-  `local-server.retry`, and after `UNREACHABLE_GRACE_MS` (longer than the
-  supervisor's restart delays) on `local-server.unreachable` (WindowManager
-  emits it when it shows `offline.html` for a failed load) or the
-  `WATCH_MS` watch. Readiness probes (`answers`) check `HEAD /readyz` first
-  (falling back to `HEAD /` when an older server returns 404) so a web host
-  whose TeamHub or database upstream is down is not mistaken for ready. Those
-  two resume at most once a minute, and only after
-  `UNREACHABLE_PROBES` checks in a row spread over the grace went unanswered,
-  each allowed `UNREACHABLE_PROBE_TIMEOUT_MS` (longer than the launch's 1 s
-  fast check), so a server slowed by heavy load is not taken for a stopped
-  one; a resume that fails shows the start failure page as on launch.
+  `local-server.retry`, promptly with a short grace on `power_resume` after a
+  debounced post-wake probe (`local_server.wake_checked`) finds the local server
+  unresponsive (a healthy local server stays untouched, and wake checks are
+  cancelled and skipped while `suspendRecovery` or `blockForManualRecovery` is
+  active), and after `UNREACHABLE_GRACE_MS` (longer than the supervisor's
+  restart delays) on `local-server.unreachable` (WindowManager emits it when it
+  shows `offline.html` for a failed load) or the `WATCH_MS` watch. Readiness
+  probes (`answers`) check `HEAD /readyz` first (falling back to `HEAD /` when
+  an older server returns 404) so a web host whose TeamHub or database upstream
+  is down is not mistaken for ready. Those two resume at most once a minute, and
+  only after `UNREACHABLE_PROBES` checks in a row spread over the grace went
+  unanswered, each allowed `UNREACHABLE_PROBE_TIMEOUT_MS` (longer than the
+  launch's 1 s fast check), so a server slowed by heavy load is not taken for a
+  stopped one; a resume that fails shows the start failure page as on launch.
+  `PowerGuard` emits `power.suspend` and `power.resume` (with `sleepMs`) on the
+  module bus; `ComputerDaemon` forwards
+  `{"type":"power.event","kind":"suspend"|"resume",...}` to the running Go
+  daemon over stdin so it probes Runner Gateway liveness, checks previously
+  loaded local model loopback servers and direct-Pi BYOK configuration or
+  custom-path loopback proxy health (flushing stale idle upstream sockets on
+  healthy wake), settles pre-wake in-flight Runs backed by an unhealthy
+  component cleanly, and reloads or rebinds only unhealthy components without
+  reviving user-stopped or unloading models.
 - `src/main/voice-window.ts`: the floating voice window. Electron cannot open
   Document Picture-in-Picture windows, so the SPA opens a small native window
   with `window.open("")` under the target `linger-voice-window-<n>`

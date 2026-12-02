@@ -540,6 +540,9 @@ export interface LocalServerOptions {
   // Runs the installer's headless setup commands; spawns installer.js by
   // default.
   readonly setupCommand?: SetupCommandRunner;
+  // Settle delay before probing the local server after OS resume;
+  // WAKE_CHECK_DELAY_MS by default.
+  readonly wakeDelayMs?: number;
   // Runs after the local installation home is resolved and before local
   // services resume (used by V2 ReleaseOrchestrator to complete interrupted
   // pre-commit upgrade rollback before LocalServer boots services).
@@ -577,6 +580,11 @@ const UNREACHABLE_PROBE_TIMEOUT_MS = 5_000;
 // A server that keeps going away is resumed at most this often on its own;
 // Retry is never held back.
 const RECOVERY_INTERVAL_MS = 60_000;
+// Short settle delay after OS resume so rapid duplicate wake events coalesce
+// and local listeners finish waking before probing.
+const WAKE_CHECK_DELAY_MS = 1_500;
+// Bounded grace when the local server does not answer right after wake.
+const WAKE_UNREACHABLE_GRACE_MS = 5_000;
 
 // Short initial polling interval while fast setup steps settle, before
 // relaxing back to the caller's steady-state interval.
@@ -707,7 +715,12 @@ export class LocalServerModule implements Module {
   readonly #prestageSettling = new Map<string, Promise<unknown>>();
   #offRetry: (() => void) | undefined;
   #offUnreachable: (() => void) | undefined;
+  #offPowerSuspend: (() => void) | undefined;
+  #offPowerResume: (() => void) | undefined;
   #watch: ReturnType<typeof setInterval> | undefined;
+  #wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  #wakeCheckAbort: AbortController | undefined;
+  #wakeChecking = false;
   #recovering = false;
   #recoveredAt: number | undefined;
   #recoverySuspendCount = 0;
@@ -881,6 +894,7 @@ export class LocalServerModule implements Module {
     });
     this.#offServerChanged = ctx.bus.on("server.changed", (serverUrl) => {
       if (this.#origin && sameOrigin(this.#origin, serverUrl)) return;
+      this.#cancelWakeCheck();
       this.#cancelBackgroundReconcile();
       this.#origin = undefined;
       if (ctx.config.get().localServer !== false)
@@ -889,6 +903,12 @@ export class LocalServerModule implements Module {
     const grace = this.#options.unreachableGraceMs ?? UNREACHABLE_GRACE_MS;
     this.#offUnreachable = ctx.bus.on("local-server.unreachable", () => {
       void this.#recoverUnreachable("load_failed", grace, true);
+    });
+    this.#offPowerSuspend = ctx.bus.on("power.suspend", () => {
+      this.#cancelWakeCheck();
+    });
+    this.#offPowerResume = ctx.bus.on("power.resume", (info) => {
+      this.#scheduleWakeCheck(info.sleepMs);
     });
     this.#watch = setInterval(
       () => void this.#recoverUnreachable("watch", grace, true),
@@ -900,6 +920,9 @@ export class LocalServerModule implements Module {
   async stop(_reason: StopReason): Promise<void> {
     this.#offRetry?.();
     this.#offUnreachable?.();
+    this.#offPowerSuspend?.();
+    this.#offPowerResume?.();
+    this.#cancelWakeCheck();
     clearInterval(this.#watch);
     this.#offReset?.();
     this.#offServerChanged?.();
@@ -2935,6 +2958,7 @@ export class LocalServerModule implements Module {
   async suspendRecovery(reason = "release_transition"): Promise<() => void> {
     this.#recoverySuspendCount += 1;
     if (this.#recoverySuspendCount === 1) {
+      this.#cancelWakeCheck();
       this.#recoveryGraceAbort?.abort();
       this.#cancelBackgroundReconcile();
       this.#ctx?.log.info("local_server.recovery_suspended", { reason });
@@ -2974,6 +2998,7 @@ export class LocalServerModule implements Module {
    */
   blockForManualRecovery(reason: string): void {
     this.#beforeResumeBlocked = true;
+    this.#cancelWakeCheck();
     this.#recoveryGraceAbort?.abort();
     this.#cancelBackgroundReconcile();
     this.#set("failed", reason);
@@ -5334,13 +5359,105 @@ export class LocalServerModule implements Module {
     }
   }
 
+  #cancelWakeCheck(): void {
+    if (this.#wakeTimer) {
+      clearTimeout(this.#wakeTimer);
+      this.#wakeTimer = undefined;
+    }
+    this.#wakeCheckAbort?.abort();
+    this.#wakeCheckAbort = undefined;
+  }
+
+  // Coalesces duplicate OS resume events and verifies the managed local server
+  // once the machine has settled. A healthy server is left untouched so
+  // user-stopped local models are never reloaded; an unreachable server enters
+  // recovery promptly instead of waiting for the 30 s watch interval.
+  #scheduleWakeCheck(sleepMs?: number): void {
+    if (
+      this.#abort.signal.aborted ||
+      this.#beforeResumeBlocked ||
+      this.#recoverySuspendCount > 0
+    )
+      return;
+    this.#cancelWakeCheck();
+    const delayMs = this.#options.wakeDelayMs ?? WAKE_CHECK_DELAY_MS;
+    this.#wakeTimer = setTimeout(() => {
+      this.#wakeTimer = undefined;
+      void this.#checkAfterWake(sleepMs);
+    }, delayMs);
+    this.#wakeTimer.unref?.();
+  }
+
+  async #checkAfterWake(sleepMs?: number): Promise<void> {
+    if (
+      this.#abort.signal.aborted ||
+      this.#beforeResumeBlocked ||
+      this.#recoverySuspendCount > 0 ||
+      this.#wakeChecking ||
+      this.#recovering ||
+      this.#resuming ||
+      this.#reconcileAbort ||
+      this.#phase !== "ready"
+    )
+      return;
+    this.#wakeChecking = true;
+    const wakeAbort = new AbortController();
+    this.#wakeCheckAbort = wakeAbort;
+    const wakeSignal = AbortSignal.any([this.#abort.signal, wakeAbort.signal]);
+    try {
+      const record = await this.#windowRecord();
+      if (
+        !record ||
+        wakeSignal.aborted ||
+        this.#beforeResumeBlocked ||
+        this.#recoverySuspendCount > 0
+      )
+        return;
+      const healthy = await this.#stillAnswers(record.origin, wakeSignal);
+      if (
+        wakeSignal.aborted ||
+        this.#beforeResumeBlocked ||
+        this.#recoverySuspendCount > 0
+      )
+        return;
+      const fields = {
+        healthy,
+        ...(sleepMs !== undefined ? { sleep_ms: sleepMs } : {}),
+      };
+      if (healthy) {
+        this.#ctx?.log.info("local_server.wake_checked", fields);
+        return;
+      }
+      this.#ctx?.log.warn("local_server.wake_checked", fields);
+    } catch {
+      // Aborted by stop, suspend, or recovery suspension.
+      return;
+    } finally {
+      if (this.#wakeCheckAbort === wakeAbort) {
+        this.#wakeCheckAbort = undefined;
+      }
+      this.#wakeChecking = false;
+    }
+    if (
+      wakeSignal.aborted ||
+      this.#beforeResumeBlocked ||
+      this.#recoverySuspendCount > 0
+    )
+      return;
+    const grace = Math.min(
+      this.#options.unreachableGraceMs ?? UNREACHABLE_GRACE_MS,
+      WAKE_UNREACHABLE_GRACE_MS,
+    );
+    await this.#recoverUnreachable("power_resume", grace, false);
+  }
+
   // The services can stop while the window shows them. Their supervisors
   // restart them, so one that does not answer first gets `graceMs` to come
   // back, checked again during it; one still silent after that (its
   // supervisor gave up or was ended too) is resumed like a launch: the
   // installer starts what is not running.
   async #recoverUnreachable(
-    trigger: "retry" | "load_failed" | "watch",
+    trigger: "retry" | "load_failed" | "watch" | "power_resume",
     graceMs: number,
     throttled: boolean,
   ): Promise<void> {
