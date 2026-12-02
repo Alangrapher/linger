@@ -29,6 +29,7 @@ export interface IMessageModuleOptions {
   // `onState`.
   readonly createBridge: (input: {
     handles: readonly string[];
+    selfHandles: () => readonly string[];
     executable: string;
     onState: (state: Exclude<IMessageBridgeState, "stopped">) => void;
   }) => IMessageBridge;
@@ -169,6 +170,7 @@ export class IMessageModule implements Module {
       const ctx = this.#ctx!;
       const bridge = create({
         handles: ctx.config.get().imessage.handles,
+        selfHandles: () => this.#selfHandles(),
         executable: this.#options.runtime.executable(),
         onState: (state) => {
           if (this.#bridge !== bridge) return;
@@ -305,6 +307,15 @@ export class IMessageModule implements Module {
         this.#publish();
       },
     );
+  }
+
+  #selfHandles(): readonly string[] {
+    const account = this.#checks.iMessageAccount;
+    if (!account) return [];
+    return account
+      .split(" · ")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
   }
 
   // Emits only when the view changed.

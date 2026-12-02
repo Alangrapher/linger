@@ -852,7 +852,7 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
             resetTarget: () =>
               new IMessageStateStore(imessageStateFile).resetTarget(),
           },
-          createBridge: ({ handles, executable, onState }) =>
+          createBridge: ({ handles, selfHandles, executable, onState }) =>
             new IMessageChannel({
               transport: new IMsgRpc({ executable, log }),
               teamhub: new IMessageTeamHubClient({
@@ -862,6 +862,7 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
               }),
               store: new IMessageStateStore(imessageStateFile),
               handles,
+              selfHandles,
               chatUrl: (roomId) => {
                 const { serverUrl, tenantId } = config.get();
                 return serverUrl && tenantId

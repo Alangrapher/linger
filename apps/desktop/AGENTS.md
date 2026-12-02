@@ -1051,17 +1051,18 @@ Gateway and runs Agents. The daemon exits with the app.
   the primary Another Me Chat when talking to an older TeamHub (404).
   Inbound, rows are handled one
   at a time: only a new (no `type`) one-to-one text or attachment not from me, whose
-  sender (or chat identifier) normalizes to a handle and that does not start
-  with the outbound prefix `[Linger] `, in a chat whose
+  sender (or chat identifier) normalizes to an allowed handle and does not match
+  this Mac's own signed-in iMessage account or aliases (from Messages account
+  checks, `destination_caller_id`, `chats.get` `account_login` /
+  `last_addressed_handle`, and `chats.list`), in a chat whose
   service is iMessage (`chats.get`, cached per chat for the process; SMS,
   another or no service is skipped, a failed lookup retries), becomes the person's
   Message in that Room (`POST /v0/rooms/{id}/message-attachment-uploads` for
   up to five non-sticker attachments, then `POST /v0/rooms/{id}/messages`,
   `Idempotency-Key: imessage:<guid>`); everything else only moves the row
-  cursor. Messages to one's own Apple ID come back as a second inbound row
-  with a new GUID, so the prefix, carried by every text and file caption the
-  bridge sends, is
-  the only echo filter. A network, 5xx or 429 failure retries with the same
+  cursor. Same-account self-chat is not supported, so outbound replies carry no
+  prefix and outbound target selection skips self-account chats and handles.
+  A network, 5xx or 429 failure retries with the same
   key and holds the cursor; 401 holds it and marks the bridge `signed_out`;
   another refusal is logged and skipped. Outbound, it follows the Channel Room with
   `GET /v0/events?room=<id>:<seq>` (starting at the Room's
@@ -1069,13 +1070,13 @@ Gateway and runs Agents. The daemon exits with the app.
   conversation Message of Another Me as plain
   text (`imessage-text.ts`: Markdown markers dropped, links as
   `text (url)`, chunks of at most 3000 characters) to the chat the person
-  last wrote from, or to the first handle. Available attachments and
+  last wrote from, or to the first non-self handle. Available attachments and
   `document` segments on the Message are downloaded from
   `GET /v0/documents/{id}/downloads`; Markdown Documents are rendered to A4 PDF
   with an offscreen sandboxed window (falling back to `.txt` if PDF printing
   fails) and named after the Document title so iOS Messages Quick Look opens
   them directly, then staged to a private temporary file and sent through
-  `imsg rpc` `send` with `file` and a prefixed filename caption; when download
+  `imsg rpc` `send` with `file` and the filename caption; when download
   or send fails, a fallback text links to the Document in Linger. Sends are at most once: the
   event's `room_seq` is stored as in flight first, only a send imsg proves
   never started is retried (five tries; while imsg restarts, sends wait up

@@ -5,7 +5,7 @@ import {
   admitInbound,
   IMessageChannel,
   inboundIdempotencyKey,
-  OUTBOUND_PREFIX,
+  normalizeAccountHandle,
   parseNumberedAnswer,
   type BridgeState,
 } from "./imessage-channel.js";
@@ -17,6 +17,7 @@ import {
   type TeamHubResult,
 } from "./imessage-teamhub.js";
 import type {
+  IMsgChatInfo,
   IMsgMessage,
   IMsgSendResult,
   IMsgSendTarget,
@@ -46,7 +47,11 @@ describe("admitInbound", () => {
     ["a group", { is_group: true }, "group"],
     ["my own row", { is_from_me: true }, "from_me"],
     ["an unknown sender", { sender: "+19995550100" }, "unknown_sender"],
-    ["an echo of a reply", { text: `${OUTBOUND_PREFIX}hi` }, "own_echo"],
+    [
+      "a same-account message matching destination_caller_id",
+      { sender: ME, destination_caller_id: "+1 (415) 555-0100" },
+      "self_account",
+    ],
     ["an empty text", { text: "  " }, "empty"],
     ["no text or attachments", { text: undefined }, "empty"],
     [
@@ -74,13 +79,42 @@ describe("admitInbound", () => {
     });
   });
 
-  it("accepts a text from a handle, normalized", () => {
+  it("excludes senders or chats belonging to the Mac's signed-in account", () => {
+    expect(
+      admitInbound(row(1, { sender: "Me@iCloud.com" }), handles, [
+        "E:me@icloud.com",
+      ]),
+    ).toEqual({ accept: false, reason: "self_account" });
     expect(
       admitInbound(
-        row(1, { sender: "+1 (415) 555-0100", text: " hi " }),
+        row(1, { sender: ME, chat_identifier: "me@icloud.com" }),
         handles,
+        ["me@icloud.com"],
       ),
-    ).toEqual({ accept: true, text: "hi", attachments: [], chatId: 7 });
+    ).toEqual({ accept: false, reason: "self_account" });
+    expect(normalizeAccountHandle("P:+1 (415) 555-0100")).toBe("+14155550100");
+    expect(normalizeAccountHandle("mailto:User@iCloud.com")).toBe(
+      "user@icloud.com",
+    );
+  });
+
+  it("accepts a text from an external handle without special prefix handling", () => {
+    expect(
+      admitInbound(
+        row(1, {
+          sender: "+1 (415) 555-0100",
+          destination_caller_id: "bot@icloud.com",
+          text: " [Linger] hi ",
+        }),
+        handles,
+        ["bot@icloud.com"],
+      ),
+    ).toEqual({
+      accept: true,
+      text: "[Linger] hi",
+      attachments: [],
+      chatId: 7,
+    });
   });
 
   it("accepts an attachment without text", () => {
@@ -249,6 +283,10 @@ const setup = (
     state?: ChannelState;
     anotherMe?: TeamHubResult<{ agentActorId?: string; roomId?: string }>;
     latest?: number;
+    handles?: readonly string[];
+    selfHandles?: readonly string[] | (() => readonly string[]);
+    chatInfos?: Map<number, IMsgChatInfo | undefined | Error>;
+    localHandles?: () => Promise<readonly string[] | undefined>;
   } = {},
 ) => {
   let state: ChannelState = options.state ?? {};
@@ -277,6 +315,21 @@ const setup = (
       }
       return service;
     }),
+    ...(options.chatInfos
+      ? {
+          chatInfo: vi.fn(async (chatId: number) => {
+            const info = options.chatInfos!.has(chatId)
+              ? options.chatInfos!.get(chatId)
+              : { service: "iMessage" };
+            if (info instanceof Error) {
+              options.chatInfos!.delete(chatId);
+              throw info;
+            }
+            return info;
+          }),
+        }
+      : {}),
+    ...(options.localHandles ? { localHandles: options.localHandles } : {}),
     start: vi.fn((w: IMsgWatch) => {
       watch = w;
     }),
@@ -326,7 +379,8 @@ const setup = (
     transport,
     teamhub,
     store,
-    handles: [ME],
+    handles: options.handles ?? [ME],
+    ...(options.selfHandles ? { selfHandles: options.selfHandles } : {}),
     chatUrl: (roomId) => `https://linger.test/t/t1/rooms/${roomId}/chat`,
     log: silentLog,
     t: translator("en"),
@@ -367,24 +421,118 @@ const setup = (
 };
 
 describe("IMessageChannel inbound", () => {
-  it("posts one Message for a self-chat text and none for echoes", async () => {
-    const f = setup();
+  it("excludes same-account messages via Messages account, destination_caller_id, and chat metadata", async () => {
+    const SELF_EMAIL = "self@icloud.com";
+    const SELF_PHONE = "+14155550199";
+    const chatInfos = new Map<number, IMsgChatInfo | undefined | Error>([
+      [
+        10,
+        {
+          service: "iMessage",
+          identifier: SELF_PHONE,
+          accountLogin: `E:${SELF_EMAIL}`,
+          lastAddressedHandle: SELF_PHONE,
+        },
+      ],
+      [
+        11,
+        {
+          service: "iMessage",
+          identifier: ME,
+          accountLogin: `E:${SELF_EMAIL}`,
+          lastAddressedHandle: SELF_EMAIL,
+        },
+      ],
+    ]);
+    const f = setup({
+      handles: [SELF_EMAIL, SELF_PHONE, ME],
+      selfHandles: [`E:${SELF_EMAIL}`],
+      chatInfos,
+    });
     f.channel.start();
     await f.running();
-    // Self-chat: one row from me, one inbound copy with a new guid.
-    f.inbound(row(1, { is_from_me: true, guid: "SENT" }));
-    f.inbound(row(2, { guid: "COPY", text: "hello" }));
-    // The echo of a reply comes back the same way.
-    f.inbound(row(3, { is_from_me: true, text: `${OUTBOUND_PREFIX}r` }));
-    f.inbound(row(4, { text: `${OUTBOUND_PREFIX}r` }));
+    // Outbound row from this Mac.
+    f.inbound(row(1, { is_from_me: true, guid: "SENT", sender: SELF_EMAIL }));
+    // Inbound copy from the Mac's own signed-in Apple ID.
+    f.inbound(
+      row(2, {
+        guid: "SELF-1",
+        sender: SELF_EMAIL,
+        destination_caller_id: SELF_EMAIL,
+        chat_id: 10,
+        text: "note to self",
+      }),
+    );
+    // Cross-alias self-chat revealed by chats.get last_addressed_handle.
+    f.inbound(
+      row(3, {
+        guid: "SELF-2",
+        sender: SELF_PHONE,
+        destination_caller_id: SELF_EMAIL,
+        chat_id: 10,
+        text: "phone alias to email alias",
+      }),
+    );
+    // Message from a distinct external handle succeeds.
+    f.inbound(
+      row(4, {
+        guid: "EXT-1",
+        sender: ME,
+        destination_caller_id: SELF_EMAIL,
+        chat_id: 11,
+        text: "hello",
+      }),
+    );
     await vi.waitFor(() => expect(f.state().rowid).toBe(4));
     expect(f.teamhub.postMessage).toHaveBeenCalledOnce();
     expect(f.teamhub.postMessage).toHaveBeenCalledWith(
       ROOM,
-      "imessage:COPY",
+      "imessage:EXT-1",
       "hello",
     );
-    expect(f.state().replyChatId).toBe(7);
+    expect(f.state().replyChatId).toBe(11);
+    await f.channel.stop();
+  });
+
+  it("refuses to send outbound messages to a self-account handle or stored self-chat", async () => {
+    const SELF_EMAIL = "self@icloud.com";
+    const chatInfos = new Map<number, IMsgChatInfo | undefined | Error>([
+      [
+        99,
+        {
+          service: "iMessage",
+          identifier: SELF_EMAIL,
+          accountLogin: `E:${SELF_EMAIL}`,
+        },
+      ],
+    ]);
+    const f = setup({
+      state: { replyChatId: 99 },
+      handles: [SELF_EMAIL],
+      selfHandles: [SELF_EMAIL],
+      chatInfos,
+      localHandles: async () => [`E:${SELF_EMAIL}`],
+    });
+    f.channel.start();
+    await f.running();
+    f.stream().push(message(11));
+    await vi.waitFor(() => expect(f.state().roomSeq).toBe(11));
+    expect(f.sent).toEqual([]);
+    expect(f.state().replyChatId).toBeUndefined();
+    await f.channel.stop();
+  });
+
+  it("skips a leading self handle and falls back to the first external handle", async () => {
+    const SELF_PHONE = "+14155550199";
+    const f = setup({
+      handles: [SELF_PHONE, ME],
+      localHandles: async () => [SELF_PHONE],
+    });
+    f.channel.start();
+    await f.running();
+    f.stream().push(message(11));
+    await vi.waitFor(() => expect(f.state().roomSeq).toBe(11));
+    expect(f.sent).toEqual([{ target: { to: ME }, text: "reply 11" }]);
     await f.channel.stop();
   });
 
@@ -500,9 +648,7 @@ describe("IMessageChannel outbound", () => {
       }),
     );
     await vi.waitFor(() => expect(f.state().roomSeq).toBe(15));
-    expect(f.sent).toEqual([
-      { target: { to: ME }, text: `${OUTBOUND_PREFIX}reply 14` },
-    ]);
+    expect(f.sent).toEqual([{ target: { to: ME }, text: "reply 14" }]);
     expect(f.state().inFlightSeq).toBeNull();
     await f.channel.stop();
   });
@@ -519,7 +665,7 @@ describe("IMessageChannel outbound", () => {
     await f.channel.stop();
   });
 
-  it("prefixes every chunk of a long reply", async () => {
+  it("splits a long reply into bounded plain-text chunks", async () => {
     const f = setup();
     f.channel.start();
     await f.running();
@@ -530,8 +676,7 @@ describe("IMessageChannel outbound", () => {
     await vi.waitFor(() => expect(f.state().roomSeq).toBe(11));
     expect(f.sent).toHaveLength(2);
     for (const { text } of f.sent) {
-      expect(text.startsWith(OUTBOUND_PREFIX)).toBe(true);
-      expect(text.length).toBeLessThanOrEqual(3000 + OUTBOUND_PREFIX.length);
+      expect(text.length).toBeLessThanOrEqual(3000);
     }
     await f.channel.stop();
   });
@@ -545,7 +690,7 @@ describe("IMessageChannel outbound", () => {
     f.stream().push(message(6));
     f.stream().push(message(7));
     await vi.waitFor(() => expect(f.state().roomSeq).toBe(7));
-    expect(f.sent.map((s) => s.text)).toEqual([`${OUTBOUND_PREFIX}reply 7`]);
+    expect(f.sent.map((s) => s.text)).toEqual(["reply 7"]);
     await f.channel.stop();
   });
 
@@ -556,10 +701,7 @@ describe("IMessageChannel outbound", () => {
     await f.running();
     f.stream().push(message(11));
     await vi.waitFor(() => expect(f.state().roomSeq).toBe(11));
-    expect(f.sent.map((s) => s.text)).toEqual([
-      `${OUTBOUND_PREFIX}reply 11`,
-      `${OUTBOUND_PREFIX}reply 11`,
-    ]);
+    expect(f.sent.map((s) => s.text)).toEqual(["reply 11", "reply 11"]);
 
     f.sendResults.push({ ok: false, retrySafe: false });
     const paragraph = "word ".repeat(500).trim();
@@ -610,7 +752,7 @@ describe("IMessageChannel question cards", () => {
   it("sends numbered options and remembers the card", async () => {
     const f = await cardSetup();
     expect(f.sent.map((s) => s.text)).toEqual([
-      `${OUTBOUND_PREFIX}Which day?\nPick one\n1. Monday\n2. Tuesday\n3. Friday\nReply with a number, or type your own answer.`,
+      "Which day?\nPick one\n1. Monday\n2. Tuesday\n3. Friday\nReply with a number, or type your own answer.",
     ]);
     expect(f.state().pendingCard).toMatchObject({
       kind: "question",
@@ -745,7 +887,7 @@ describe("IMessageChannel question cards", () => {
     f.inbound(row(1, { text: "1" }));
     await vi.waitFor(() => expect(f.sent).toHaveLength(2));
     expect(f.sent[1]!.text).toBe(
-      `${OUTBOUND_PREFIX}This question was already answered or changed. Open Linger to see it.`,
+      "This question was already answered or changed. Open Linger to see it.",
     );
     expect(f.state().pendingCard).toBeNull();
     await f.channel.stop();
@@ -784,8 +926,8 @@ describe("IMessageChannel question cards", () => {
     );
     await vi.waitFor(() => expect(f.state().roomSeq).toBe(12));
     expect(f.sent.map((s) => s.text)).toEqual([
-      `${OUTBOUND_PREFIX}Connect Gmail\nOpen Linger to answer: https://linger.test/t/t1/rooms/${ROOM}/chat`,
-      `${OUTBOUND_PREFIX}Which day?\nOpen Linger to answer: https://linger.test/t/t1/rooms/${ROOM}/chat`,
+      `Connect Gmail\nOpen Linger to answer: https://linger.test/t/t1/rooms/${ROOM}/chat`,
+      `Which day?\nOpen Linger to answer: https://linger.test/t/t1/rooms/${ROOM}/chat`,
     ]);
     expect(f.state().pendingCard).toBeFalsy();
     await f.channel.stop();
@@ -918,7 +1060,7 @@ describe("IMessageChannel review fixes", () => {
     f.inbound(row(1, { text: "1" }));
     await vi.waitFor(() => expect(f.sent).toHaveLength(2));
     expect(f.sent[1]!.text).toBe(
-      `${OUTBOUND_PREFIX}Couldn't submit this answer. Open Linger to answer: https://linger.test/t/t1/rooms/${ROOM}/chat`,
+      `Couldn't submit this answer. Open Linger to answer: https://linger.test/t/t1/rooms/${ROOM}/chat`,
     );
     expect(f.state().pendingCard).toBeNull();
     await f.channel.stop();
@@ -1070,11 +1212,11 @@ describe("IMessageChannel review fixes", () => {
     expect(sends).toEqual([
       {
         target: { to: ME },
-        text: `${OUTBOUND_PREFIX}See the summary attached.`,
+        text: "See the summary attached.",
       },
       {
         target: { to: ME },
-        text: `${OUTBOUND_PREFIX}Weather Guide.pdf`,
+        text: "Weather Guide.pdf",
         file: "/tmp/staged/Weather Guide.pdf",
       },
     ]);
@@ -1099,11 +1241,11 @@ describe("IMessageChannel review fixes", () => {
     expect(sends.slice(-2)).toEqual([
       {
         target: { to: ME },
-        text: `${OUTBOUND_PREFIX}Second report.`,
+        text: "Second report.",
       },
       {
         target: { to: ME },
-        text: `${OUTBOUND_PREFIX}missing.pdf — open in Linger: https://linger.test/t/t1/documents/doc_2`,
+        text: "missing.pdf — open in Linger: https://linger.test/t/t1/documents/doc_2",
       },
     ]);
     await channel.stop();

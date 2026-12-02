@@ -293,16 +293,58 @@ describe("IMsgRpc", () => {
     child.onRequest = (r) =>
       r.method === "send" && child.reply(r.id, { ok: true });
     expect(
-      await f.rpc.send({ chatId: 5 }, "[Linger] report.md", {
+      await f.rpc.send({ chatId: 5 }, "report.md", {
         file: "/tmp/report.md",
       }),
     ).toEqual({ ok: true });
     const sendReq = child.requests.find((r) => r.method === "send")!;
     expect(sendReq.params).toEqual({
       chat_id: 5,
-      text: "[Linger] report.md",
+      text: "report.md",
       file: "/tmp/report.md",
     });
+    await f.rpc.stop();
+  });
+
+  it("reads chatInfo metadata and localHandles from iMessage chats", async () => {
+    const f = setup();
+    const child = f.children[0]!;
+    await subscribed(child);
+    child.onRequest = (r) => {
+      if (r.method === "chats.get") {
+        child.reply(r.id, {
+          service: "iMessage",
+          identifier: "+14155550100",
+          account_login: "E:bot@icloud.com",
+          last_addressed_handle: "+14155550199",
+        });
+      } else if (r.method === "chats.list") {
+        child.reply(r.id, {
+          chats: [
+            {
+              service: "iMessage",
+              account_login: "E:bot@icloud.com",
+              last_addressed_handle: "+14155550199",
+            },
+            {
+              service: "SMS",
+              account_login: "P:+19995550000",
+              last_addressed_handle: "+19995550000",
+            },
+          ],
+        });
+      }
+    };
+    expect(await f.rpc.chatInfo(1)).toEqual({
+      service: "iMessage",
+      identifier: "+14155550100",
+      accountLogin: "E:bot@icloud.com",
+      lastAddressedHandle: "+14155550199",
+    });
+    expect(await f.rpc.localHandles()).toEqual([
+      "E:bot@icloud.com",
+      "+14155550199",
+    ]);
     await f.rpc.stop();
   });
 });

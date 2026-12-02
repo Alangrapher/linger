@@ -23,10 +23,18 @@ export interface IMsgMessage {
   readonly is_from_me?: boolean;
   readonly is_group?: boolean;
   readonly sender?: string;
+  readonly destination_caller_id?: string;
   readonly chat_id?: number;
   readonly chat_identifier?: string;
   readonly text?: string;
   readonly attachments?: readonly IMsgAttachment[];
+}
+
+export interface IMsgChatInfo {
+  readonly service?: string;
+  readonly identifier?: string;
+  readonly accountLogin?: string;
+  readonly lastAddressedHandle?: string;
 }
 
 export type IMsgSendTarget =
@@ -64,6 +72,12 @@ export interface IMessageTransport {
   // The chat's service (`iMessage`, `SMS`, ...), undefined when imsg has no
   // such chat or reports none; rejects when the lookup itself failed.
   chatService(chatId: number): Promise<string | undefined>;
+  // Optional chat metadata (service plus local account/alias fields) from
+  // `chats.get`; callers fall back to `chatService` when omitted.
+  chatInfo?(chatId: number): Promise<IMsgChatInfo | undefined>;
+  // Optional best-effort local iMessage account handles observed in chat.db;
+  // returns undefined when imsg is unavailable so callers can retry later.
+  localHandles?(): Promise<readonly string[] | undefined>;
   stop(): Promise<void>;
 }
 
@@ -220,18 +234,82 @@ export class IMsgRpc implements IMessageTransport {
     }
   }
 
-  async chatService(chatId: number): Promise<string | undefined> {
+  async chatInfo(chatId: number): Promise<IMsgChatInfo | undefined> {
     try {
       const chat = (await this.#request("chats.get", { chat_id: chatId })) as {
         service?: unknown;
+        identifier?: unknown;
+        account_login?: unknown;
+        last_addressed_handle?: unknown;
       };
-      return typeof chat?.service === "string" ? chat.service : undefined;
+      if (!chat || typeof chat !== "object") return undefined;
+      const service =
+        typeof chat.service === "string" ? chat.service : undefined;
+      const identifier =
+        typeof chat.identifier === "string" && chat.identifier.trim()
+          ? chat.identifier.trim()
+          : undefined;
+      const accountLogin =
+        typeof chat.account_login === "string" && chat.account_login.trim()
+          ? chat.account_login.trim()
+          : undefined;
+      const lastAddressedHandle =
+        typeof chat.last_addressed_handle === "string" &&
+        chat.last_addressed_handle.trim()
+          ? chat.last_addressed_handle.trim()
+          : undefined;
+      if (!service && !identifier && !accountLogin && !lastAddressedHandle)
+        return undefined;
+      return {
+        ...(service ? { service } : {}),
+        ...(identifier ? { identifier } : {}),
+        ...(accountLogin ? { accountLogin } : {}),
+        ...(lastAddressedHandle ? { lastAddressedHandle } : {}),
+      };
     } catch (error) {
       // imsg answers an unknown chat with invalid params; that is an answer,
       // not a failed lookup.
       if (error instanceof RpcError && error.code === INVALID_PARAMS)
         return undefined;
       throw error;
+    }
+  }
+
+  async chatService(chatId: number): Promise<string | undefined> {
+    return (await this.chatInfo(chatId))?.service;
+  }
+
+  async localHandles(): Promise<readonly string[] | undefined> {
+    try {
+      const result = (await this.#request("chats.list", { limit: 100 })) as {
+        chats?: unknown;
+      };
+      const chats = Array.isArray(result)
+        ? result
+        : Array.isArray(result?.chats)
+          ? result.chats
+          : [];
+      const handles: string[] = [];
+      for (const item of chats) {
+        if (!item || typeof item !== "object") continue;
+        const chat = item as {
+          service?: unknown;
+          account_login?: unknown;
+          last_addressed_handle?: unknown;
+        };
+        if (
+          typeof chat.service === "string" &&
+          chat.service.toLowerCase() !== "imessage"
+        )
+          continue;
+        for (const raw of [chat.account_login, chat.last_addressed_handle]) {
+          const trimmed = typeof raw === "string" ? raw.trim() : "";
+          if (trimmed && !handles.includes(trimmed)) handles.push(trimmed);
+        }
+      }
+      return handles;
+    } catch {
+      return undefined;
     }
   }
 
