@@ -17,7 +17,7 @@ export const setupMessages = defineMessages("setup", {
   sourceSubAbout: "ChatGPT or Claude plan",
   onHold: "On hold",
   localMetaBehind: "Downloading · {percent}%",
-  localMetaBehindResume: "Downloading on",
+  localMetaBehindResume: "Downloading in background",
   runtimesLabel: "Subscription runtimes",
   rtChecking: "Checking…",
   rtInstalledNotSignedIn: "Not signed in",
@@ -38,7 +38,7 @@ export const setupMessages = defineMessages("setup", {
   planWaitRuntime: "Waiting for {runtime}…",
   continueSetup: "Continue setup",
   modelBehind: "Local model {percent}%",
-  modelBehindResume: "Local model · downloading on",
+  modelBehindResume: "Local model · downloading in background",
   copyEmail: "Copy email",
   changePassword: "Change password",
   newPassword: "New password",
@@ -130,7 +130,7 @@ export const setupMessages = defineMessages("setup", {
   reasonGpuOwnership:
     "Couldn't check which apps are using the GPU. Close GPU apps.",
   reasonGatewayPortInUse:
-    "Another program is using the local model gateway port.",
+    "Another program is using the port local models need.",
   reasonPortCheckFailed:
     "Couldn't check whether the ports local models need are free.",
   reasonPortsInUse:
@@ -171,6 +171,7 @@ export const setupMessages = defineMessages("setup", {
     "Automatic install supports GeForce RTX cards. Use NVIDIA App or the official NVIDIA download instead.",
   driverInstallFailed:
     "Automatic driver update didn't finish. Use NVIDIA App or download directly from NVIDIA.",
+  useOtherSource: "Use Subscription or BYOK instead",
   reasonCudaUnknownNeeds:
     "Linger couldn't read the CUDA version from your NVIDIA driver (requires CUDA {needs} or newer). Update or reinstall your NVIDIA driver, then choose Check again.",
   reasonCudaUnknown:
@@ -249,7 +250,7 @@ export const setupMessages = defineMessages("setup", {
   // What else the install fetches, named by the installer's progress tag.
   stepEngine: "Downloading the inference engine",
   stepEngineNamed: "Downloading {engine} engine",
-  stepGateway: "Downloading the model gateway",
+  stepGateway: "Setting up local model service",
   stepKit: "Downloading the model tools",
   stepDependency: "Downloading components",
   stepRuntime: "Downloading the AI runtime",
@@ -261,7 +262,18 @@ export const setupMessages = defineMessages("setup", {
   stepAgents: "Waking up your agents",
   waitingRuntime: "Checking the AI runtime…",
   lineAlmost: "Almost there",
-  useMeanwhile: "Use Subscription or BYOK meanwhile",
+  verifyingFiles: "Verifying downloaded files…",
+  etaSeconds: "~{seconds}s left",
+  etaMinutes: "~{minutes} min left",
+  etaHours: "~{hours}h left",
+  etaHoursMinutes: "~{hours}h {minutes}m left",
+  transferStalled: "Slow connection — waiting for data… (stalled {seconds}s)",
+  useMeanwhile: "Continue in background with Subscription or BYOK",
+  cancelDownload: "Cancel download",
+  cancelDownloadConfirm:
+    "Cancel this download? Downloaded files stay saved so you can resume later or choose another option.",
+  confirmCancelDownload: "Yes, cancel download",
+  keepDownloading: "Keep downloading",
   // The two cards beside the install scene's orb: Linger runs locally,
   // and it is your own agent.
   agentLocal: "Local",
@@ -285,7 +297,7 @@ export const setupMessages = defineMessages("setup", {
   // The AI runtime's sign-in.
   signInTo: "Sign in to {runtime}",
   signInLeadPi:
-    "Pi needs a model provider. Run pi in a terminal to sign in, or use BYOK below; setup continues by itself.",
+    "Pi needs a model source. Configure a local model or enter an API key (BYOK) below; setup continues automatically.",
   signInLeadCodex:
     "Your agents run on Codex. Authorize it with your ChatGPT account to continue.",
   signInLeadClaude:
@@ -310,10 +322,10 @@ export const setupMessages = defineMessages("setup", {
   signInEnded:
     "Sign-in stopped before it finished. Retry, or choose another way below.",
   signInUnavailable:
-    "This Harness can't be signed in to from here. Use a different Harness or BYOK.",
+    "This AI tool can't be signed in to from here. Use another AI tool or BYOK.",
   authorize: "Authorize",
   retry: "Retry",
-  otherRuntime: "Use a different Harness",
+  otherRuntime: "Use another AI tool",
   byokInstead: "Use API Key instead",
   continueWithByok: "Continue with API Key",
   cancel: "Cancel",
