@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/awaketime"
 )
 
 // gatewayHealthTimeout bounds loopback health checks against local inference
@@ -25,6 +27,119 @@ func (m *ModelSource) GatewayMode(runtimeType string) string {
 		return ""
 	}
 	return overlay.Mode
+}
+
+func (m *ModelSource) awakeNow() time.Duration {
+	if m.awakeClock != nil {
+		return m.awakeClock()
+	}
+	return awaketime.Now()
+}
+
+func (m *ModelSource) checkGatewayHealth(ctx context.Context, healthURL string) bool {
+	if m.healthCheck != nil {
+		return m.healthCheck(ctx, healthURL)
+	}
+	return gatewayAnswers(ctx, healthURL)
+}
+
+// RecoverAfterWake checks direct-Pi BYOK state and any in-process custom-path
+// loopback proxy after system wake. For a healthy loopback proxy it flushes
+// idle upstream TCP connections that may have gone half-open across sleep.
+// When a custom-path loopback proxy stopped answering /health, onUnhealthy is
+// called before closing and rebinding the proxy so pre-wake BYOK Runs settle
+// cleanly. Standard direct-Pi BYOK endpoints require no loopback proxy and
+// perform only a local profile check.
+func (m *ModelSource) RecoverAfterWake(ctx context.Context, onUnhealthy func()) error {
+	if m.stateDir == "" || m.oneShot {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	overlay := ReadOverlay(m.stateDir)
+	isByokMode := overlay != nil && overlay.Mode == "byok"
+	isSubscription := overlay != nil && overlay.Mode == "subscription"
+	creds, err := LoadByokCredentials(m.stateDir)
+	if err != nil {
+		if isByokMode {
+			return err
+		}
+		return nil
+	}
+	if creds == nil {
+		return nil
+	}
+	piBaseURL, piAPI, direct := DirectPiByokTarget(*creds)
+	expectedModel := byokPiProviderID + "/" + creds.ModelID
+	piDir := ManagedPiDir(m.stateDir)
+	if direct {
+		if isSubscription {
+			return nil
+		}
+		if isByokMode &&
+			!overlay.NeedsCleanup && overlay.Runtime == "pi" && overlay.GatewayURL == "" &&
+			overlay.RuntimeModel == expectedModel && overlay.Environment["PI_CODING_AGENT_DIR"] == piDir &&
+			managedPiMatchesByok(m.stateDir, *creds, piBaseURL, piAPI) {
+			slog.Info("model_source.wake_check", "mode", "byok", "runtime_type", "pi", "transport", "direct", "outcome", "healthy")
+			return nil
+		}
+		if !isByokMode && managedPiMatchesByok(m.stateDir, *creds, piBaseURL, piAPI) {
+			return nil
+		}
+		return m.EnsureGateway(ctx, "pi")
+	}
+
+	// Custom non-standard BYOK endpoint path backed by the in-process loopback proxy.
+	m.mu.Lock()
+	proxy := m.byokProxy
+	m.mu.Unlock()
+	if isSubscription && proxy == nil {
+		return nil
+	}
+	if proxy != nil && proxy.Matches(*creds) {
+		healthURL := loopbackHealthURL(proxy.GatewayURL(), false)
+		if healthURL != "" && m.checkGatewayHealth(ctx, healthURL) {
+			proxy.CloseIdleConnections()
+			slog.Info("model_source.wake_check", "mode", "byok", "runtime_type", "pi", "transport", "path_proxy", "outcome", "healthy")
+			return m.EnsureGatewayForModel(ctx, "pi", expectedModel)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		slog.Warn("model_source.wake_check", "mode", "byok", "runtime_type", "pi", "transport", "path_proxy", "outcome", "unhealthy")
+		if onUnhealthy != nil {
+			onUnhealthy()
+		}
+		var stale *byokPathProxy
+		m.mu.Lock()
+		if m.byokProxy == proxy {
+			stale = m.byokProxy
+			m.byokProxy = nil
+		}
+		m.mu.Unlock()
+		stale.Close()
+		return m.EnsureGatewayForModel(ctx, "pi", expectedModel)
+	}
+
+	if isByokMode && overlay.GatewayURL != "" {
+		slog.Warn("model_source.wake_check", "mode", "byok", "runtime_type", "pi", "transport", "path_proxy", "outcome", "unhealthy")
+		if onUnhealthy != nil {
+			onUnhealthy()
+		}
+	}
+	if isByokMode || !isSubscription {
+		return m.EnsureGateway(ctx, "pi")
+	}
+	var stale *byokPathProxy
+	m.mu.Lock()
+	if m.byokProxy == proxy {
+		stale = m.byokProxy
+		m.byokProxy = nil
+	}
+	m.mu.Unlock()
+	stale.Close()
+	return nil
 }
 
 // ReconcileOnStartup scrubs legacy Bifrost-era CODEX_HOME/CLAUDE_CONFIG_DIR

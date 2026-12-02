@@ -60,6 +60,8 @@ type desktopLine struct {
 	Error       string                        `json:"error"`
 	BundleID    string                        `json:"bundle_id"`
 	PID         int                           `json:"pid"`
+	Kind        string                        `json:"kind"`
+	SleepMS     *int64                        `json:"sleep_ms,omitempty"`
 }
 
 // desktopChannel is the stdio channel to the Desktop app that runs this
@@ -78,6 +80,7 @@ type desktopChannel struct {
 	pending              map[string]chan desktopLine
 	onStopComputerUseApp func(bundleID string, pid int)
 	onStopAllComputerUse func()
+	onPowerEvent         func(kind string, sleepDuration time.Duration)
 }
 
 func newDesktopChannel(stdout io.Writer) *desktopChannel {
@@ -121,7 +124,15 @@ func (c *desktopChannel) read(stdin io.Reader, shutdown func()) {
 	shutdown()
 }
 
+func (c *desktopChannel) setPowerEventHandler(handler func(kind string, sleepDuration time.Duration)) {
+	c.mu.Lock()
+	c.onPowerEvent = handler
+	c.mu.Unlock()
+}
+
 func (c *desktopChannel) receive(line desktopLine) {
+	var powerHandler func(kind string, sleepDuration time.Duration)
+	var sleepDuration time.Duration
 	c.mu.Lock()
 	switch line.Type {
 	case "hello":
@@ -145,6 +156,17 @@ func (c *desktopChannel) receive(line desktopLine) {
 		c.mu.Unlock()
 		if cb != nil {
 			go cb()
+		}
+	case "power.event":
+		if line.Kind == "suspend" || line.Kind == "resume" {
+			powerHandler = c.onPowerEvent
+			if line.SleepMS != nil && *line.SleepMS > 0 {
+				sleepDuration = time.Duration(*line.SleepMS) * time.Millisecond
+			}
+		}
+		c.mu.Unlock()
+		if powerHandler != nil {
+			powerHandler(line.Kind, sleepDuration)
 		}
 	default:
 		c.mu.Unlock()

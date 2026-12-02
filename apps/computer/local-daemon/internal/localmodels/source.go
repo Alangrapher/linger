@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/awaketime"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/redact"
 	localworkspace "github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/workspace"
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
@@ -782,7 +783,9 @@ type ModelSource struct {
 	byokProxy          *byokPathProxy
 	// waiting, when set, runs once a Run has noted when it started waiting
 	// for mu, so a test can release the lock after every Run waits on it.
-	waiting func()
+	waiting     func()
+	healthCheck func(ctx context.Context, healthURL string) bool
+	awakeClock  awaketime.Clock
 }
 
 // NewModelSource constructs a ModelSource controller.
@@ -986,15 +989,17 @@ func (m *ModelSource) Apply(ctx context.Context, apply ModelSourceApply) (wire.M
 	defer m.mu.Unlock()
 	previousPaths := m.readExecutableRuntimePaths()
 
-	applyDeadline := time.Now().Add(m.applyTimeout)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(applyDeadline) {
-		applyDeadline = ctxDeadline
+	awakeStarted := m.awakeNow()
+	workBudget := m.applyTimeout
+	if ctxDeadline, ok := ctx.Deadline(); ok {
+		if until := time.Until(ctxDeadline); until < workBudget {
+			workBudget = until
+		}
 	}
-	workDeadline := applyDeadline
-	if m.onApplied != nil && time.Until(applyDeadline) > 2*defaultOnAppliedReserve {
-		workDeadline = applyDeadline.Add(-defaultOnAppliedReserve)
+	if m.onApplied != nil && workBudget > 2*defaultOnAppliedReserve {
+		workBudget -= defaultOnAppliedReserve
 	}
-	runCtx, cancel := context.WithDeadline(ctx, workDeadline)
+	runCtx, cancel := awaketime.WithTimeoutClockCause(ctx, workBudget, nil, m.awakeClock)
 	defer cancel()
 	status, err := func() (wire.ModelSourceStatus, error) {
 		switch apply.Mode {
@@ -1021,11 +1026,17 @@ func (m *ModelSource) Apply(ctx context.Context, apply ModelSourceApply) (wire.M
 
 	var catalogs map[string][]RuntimeModelOption
 	if m.onApplied != nil {
-		if remaining := time.Until(applyDeadline); remaining > 0 {
+		remaining := m.applyTimeout - (m.awakeNow() - awakeStarted)
+		if ctxDeadline, ok := ctx.Deadline(); ok {
+			if until := time.Until(ctxDeadline); until < remaining {
+				remaining = until
+			}
+		}
+		if remaining > 0 {
 			// model-source.json is already updated on disk; run Runtime
 			// discovery within the remaining Apply budget without inheriting cancel.
 			refreshBudget := min(m.statusTimeout, defaultOnAppliedMax, remaining)
-			refreshCtx, refreshCancel := context.WithTimeout(context.WithoutCancel(ctx), refreshBudget)
+			refreshCtx, refreshCancel := awaketime.WithTimeoutClockCause(context.WithoutCancel(ctx), refreshBudget, nil, m.awakeClock)
 			catalogs = m.onApplied(refreshCtx)
 			refreshCancel()
 		}

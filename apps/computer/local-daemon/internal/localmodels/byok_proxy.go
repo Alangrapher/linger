@@ -221,6 +221,15 @@ func (p *byokPathProxy) Matches(creds ByokCredentials) bool {
 		p.creds.Endpoint == creds.Endpoint
 }
 
+// CloseIdleConnections drops idle upstream TCP connections that may be
+// half-open after system sleep or a network change.
+func (p *byokPathProxy) CloseIdleConnections() {
+	if p == nil || p.transport == nil {
+		return
+	}
+	p.transport.CloseIdleConnections()
+}
+
 // Close shuts down the loopback proxy server, force-closing lingering
 // streaming connections if graceful shutdown exceeds its deadline.
 func (p *byokPathProxy) Close() {
