@@ -35,7 +35,7 @@
     "sections": "设置分区",
     "account": "账号",
     "computers": "电脑",
-    "channels": "渠道",
+    "imessage": "iMessage",
     "models": "模型",
     "phones": "手机",
     "voice": "语音",
@@ -4333,9 +4333,5 @@
   "voiceSpeechSwitch": {
     "switchToLocalModel": "切换到本地语音模型",
     "switchToLocal": "切换到本地语音"
-  },
-  "channels": {
-    "title": "渠道",
-    "hint": "每个渠道都在独立 Room 中与 Another Me 对话"
   }
 }

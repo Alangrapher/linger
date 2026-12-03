@@ -1,17 +1,20 @@
 import {
   Add01Icon,
   Alert02Icon,
+  ArrowDown01Icon,
   Cancel01Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
 
+import { AutoHeight } from "@/components/ui/auto-height";
 import { Button } from "@/components/ui/button";
 import { FormFeedback } from "@/components/ui/form-feedback";
 import { Icon } from "@/components/ui/icon";
@@ -21,6 +24,7 @@ import {
   ChannelStatusBadge,
   type ChannelStatusTone,
 } from "@/features/settings/channel-card";
+import { ChannelBrandIcon } from "@/features/rooms/channel-icon";
 import { QrCodeGraphic } from "@/features/settings/qr-code-graphic";
 import { commonMessages } from "@/i18n/common.messages";
 import { useT } from "@/i18n/use-translation";
@@ -366,6 +370,11 @@ export function DesktopIMessageDetail({
 }) {
   const t = useT();
   const [addOpen, setAddOpen] = useState(false);
+  // Unfinished setup or pairing starts open, so the next step is in view.
+  const [open, setOpen] = useState(
+    () => status.enabled && (status.handles.length === 0 || !status.ready),
+  );
+  const bodyId = useId();
   const [introOpen, setIntroOpen] = useState(false);
   const statusMeta = iMessageStatusMeta(status, t);
   const generalError =
@@ -401,113 +410,159 @@ export function DesktopIMessageDetail({
     ) : undefined;
 
   function toggle() {
-    if (status.enabled) void imessage.set({ enabled: false });
-    else if (status.handles.length === 0) setIntroOpen(true);
-    else void imessage.set({ enabled: true });
+    if (status.enabled) {
+      setOpen(false);
+      void imessage.set({ enabled: false });
+    } else if (status.handles.length === 0) setIntroOpen(true);
+    else {
+      setOpen(true);
+      void imessage.set({ enabled: true });
+    }
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="-mt-1.5">
-        <div className="flex items-center gap-3">
-          <h1 className="min-w-0 flex-1 truncate text-2xl text-foreground">
-            {t(m.label)}
-          </h1>
-          {statusMeta.label ? (
-            <ChannelStatusBadge
-              label={statusMeta.label}
-              pending={statusMeta.pending}
-              tone={statusMeta.tone}
-            />
-          ) : null}
-          <input
-            aria-label={t(m.useIMessage)}
-            checked={status.enabled}
-            className="agent-connector-switch"
-            disabled={imessage.pending}
-            onChange={toggle}
-            role="switch"
-            type="checkbox"
+    <section className="rounded-2xl bg-card shadow-outline">
+      <div className="flex items-center gap-3 px-4 py-3.5">
+        <button
+          aria-controls={bodyId}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-3.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => setOpen((current) => !current)}
+          type="button"
+        >
+          <span
+            className={cn(
+              "shrink-0 transition-opacity duration-150 motion-reduce:transition-none",
+              !status.enabled && "opacity-65",
+            )}
+          >
+            <ChannelBrandIcon channel="imessage" size={36} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-medium text-foreground">
+              {t(m.label)}
+            </span>
+            {status.enabled && account ? (
+              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                {account}
+              </span>
+            ) : null}
+          </span>
+        </button>
+        {statusMeta.label ? (
+          <ChannelStatusBadge
+            label={statusMeta.label}
+            pending={statusMeta.pending}
+            tone={statusMeta.tone}
           />
-        </div>
-        {status.enabled && account ? (
-          <p className="mt-1 truncate text-sm text-muted-foreground">
-            {account}
-          </p>
         ) : null}
-        {notice ? <div className="mt-4">{notice}</div> : null}
-      </header>
-
-      {status.enabled && !setUp ? <SetupSteps steps={steps} /> : null}
-
-      {status.enabled && setUp && status.handles.length === 0 ? (
-        account ? (
-          <PairingPanel
-            account={account}
-            imessage={imessage}
-            onAddManually={() => setAddOpen(true)}
-            pairing={status.pairing}
+        <input
+          aria-label={t(m.useIMessage)}
+          checked={status.enabled}
+          className="agent-connector-switch"
+          disabled={imessage.pending}
+          onChange={toggle}
+          role="switch"
+          type="checkbox"
+        />
+        <button
+          aria-controls={bodyId}
+          aria-expanded={open}
+          aria-label={t(m.label)}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => setOpen((current) => !current)}
+          tabIndex={-1}
+          type="button"
+        >
+          <Icon
+            className={cn(
+              "transition-transform duration-150 motion-reduce:transition-none",
+              open ? "rotate-0" : "-rotate-90",
+            )}
+            icon={ArrowDown01Icon}
+            size={14}
           />
-        ) : (
-          <Button
-            className="self-start"
-            onClick={() => setAddOpen(true)}
-            size="compact"
-            tone="subtle"
-          >
-            {t(m.addManually)}
-          </Button>
-        )
-      ) : null}
+        </button>
+      </div>
 
-      {status.enabled && status.handles.length > 0 ? (
-        <section aria-label={t(m.handlesLabel)}>
-          <h2 className="mb-1 text-xs font-medium text-muted-foreground">
-            {t(m.handlesLabel)}
-          </h2>
-          <ul className="-mx-1">
-            {status.handles.map((handle) => (
-              <li
-                className="flex min-h-10 items-center justify-between gap-3 px-1"
-                key={handle}
+      <AutoHeight open={open && status.enabled}>
+        <div className="flex flex-col gap-6 px-4 pt-1 pb-5" id={bodyId}>
+          {notice}
+          {status.enabled && !setUp ? <SetupSteps steps={steps} /> : null}
+
+          {status.enabled && setUp && status.handles.length === 0 ? (
+            account ? (
+              <PairingPanel
+                account={account}
+                imessage={imessage}
+                onAddManually={() => setAddOpen(true)}
+                pairing={status.pairing}
+              />
+            ) : (
+              <Button
+                className="self-start"
+                onClick={() => setAddOpen(true)}
+                size="compact"
+                tone="subtle"
               >
-                <span className="min-w-0 truncate text-sm text-foreground">
-                  {handle}
-                </span>
-                <Button
-                  aria-label={t(m.removeHandle, { handle })}
-                  data-voice-risk="never"
-                  disabled={imessage.pending}
-                  onClick={() =>
-                    void imessage.set({
-                      handles: status.handles.filter((item) => item !== handle),
-                    })
-                  }
-                  size="compactIcon"
-                  tone="ghost"
-                >
-                  <Icon icon={Cancel01Icon} size={13} />
-                </Button>
-              </li>
-            ))}
-          </ul>
-          <Button
-            className="mt-1 -ml-2.5"
-            onClick={() => setAddOpen(true)}
-            size="compact"
-            tone="ghost"
-          >
-            <Icon icon={Add01Icon} size={13} />
-            {t(m.addNumber)}
-          </Button>
-        </section>
-      ) : null}
+                {t(m.addManually)}
+              </Button>
+            )
+          ) : null}
+
+          {status.enabled && status.handles.length > 0 ? (
+            <section aria-label={t(m.handlesLabel)}>
+              <h2 className="mb-1 text-xs font-medium text-muted-foreground">
+                {t(m.handlesLabel)}
+              </h2>
+              <ul className="-mx-1">
+                {status.handles.map((handle) => (
+                  <li
+                    className="flex min-h-10 items-center justify-between gap-3 px-1"
+                    key={handle}
+                  >
+                    <span className="min-w-0 truncate text-sm text-foreground">
+                      {handle}
+                    </span>
+                    <Button
+                      aria-label={t(m.removeHandle, { handle })}
+                      data-voice-risk="never"
+                      disabled={imessage.pending}
+                      onClick={() =>
+                        void imessage.set({
+                          handles: status.handles.filter(
+                            (item) => item !== handle,
+                          ),
+                        })
+                      }
+                      size="compactIcon"
+                      tone="ghost"
+                    >
+                      <Icon icon={Cancel01Icon} size={13} />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+              <Button
+                className="mt-1 -ml-2.5"
+                onClick={() => setAddOpen(true)}
+                size="compact"
+                tone="ghost"
+              >
+                <Icon icon={Add01Icon} size={13} />
+                {t(m.addNumber)}
+              </Button>
+            </section>
+          ) : null}
+        </div>
+      </AutoHeight>
 
       {introOpen ? (
         <IMessageIntroDialog
           onCancel={() => setIntroOpen(false)}
           onContinue={() => {
             setIntroOpen(false);
+            setOpen(true);
             void imessage.set({ enabled: true });
           }}
         />
@@ -521,7 +576,7 @@ export function DesktopIMessageDetail({
           onClose={() => setAddOpen(false)}
         />
       ) : null}
-    </div>
+    </section>
   );
 }
 

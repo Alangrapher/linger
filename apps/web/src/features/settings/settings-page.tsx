@@ -46,7 +46,7 @@ export function SettingsLayout() {
           />
           <SettingsLink
             icon={<Icon icon={BubbleChatIcon} size={14} />}
-            label={t(settingsMessages.channels)}
+            label={t(settingsMessages.imessage)}
             to="channels"
           />
           <SettingsLink
