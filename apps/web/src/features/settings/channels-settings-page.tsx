@@ -1,3 +1,5 @@
+import { useSearchParams } from "react-router";
+
 import { useDesktopIMessage } from "@/features/local-computer/desktop-imessage";
 import { DesktopIMessageDetail } from "@/features/local-computer/desktop-imessage-card";
 import { desktopIMessageMessages } from "@/features/local-computer/desktop-imessage.messages";
@@ -8,6 +10,9 @@ export function ChannelsSettingsPage() {
   const t = useT();
   const imessage = useDesktopIMessage();
   const status = imessage?.status;
+  // The sidebar's Connect iMessage opens the card.
+  const [searchParams] = useSearchParams();
+  const opened = searchParams.get("open") === "imessage";
   return (
     <main className="mx-auto flex min-h-0 w-full max-w-(--app-settings-width) flex-col pb-10">
       <h1 className="text-2xl text-foreground">
@@ -15,7 +20,11 @@ export function ChannelsSettingsPage() {
       </h1>
       {imessage && status ? (
         <div className="mt-6">
-          <DesktopIMessageDetail imessage={imessage} status={status} />
+          <DesktopIMessageDetail
+            defaultOpen={opened}
+            imessage={imessage}
+            status={status}
+          />
         </div>
       ) : null}
     </main>

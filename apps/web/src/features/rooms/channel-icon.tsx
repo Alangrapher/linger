@@ -2,8 +2,6 @@ import { Message01Icon } from "@hugeicons/core-free-icons";
 
 import { Icon } from "@/components/ui/icon";
 
-import { ActorAvatar } from "./members/actor-avatar";
-
 interface ChannelBrandIconProps {
   channel: string;
   size?: number;
@@ -69,44 +67,6 @@ export function ChannelBrandIcon({
       style={{ height: size, width: size }}
     >
       <Icon icon={Message01Icon} size={Math.round(size * 0.65)} />
-    </span>
-  );
-}
-
-interface ChannelAvatarProps {
-  actorId?: string;
-  animate?: boolean;
-  channel: string;
-  name: string;
-  size?: "nav" | "sm" | "md";
-}
-
-/** Another Me avatar with the external IM platform badge at the bottom-right corner. */
-export function ChannelAvatar({
-  actorId,
-  animate = false,
-  channel,
-  name,
-  size = "nav",
-}: ChannelAvatarProps) {
-  const badgeSize = size === "md" ? 18 : 15;
-  return (
-    <span className="relative inline-flex shrink-0">
-      <ActorAvatar
-        actorId={actorId}
-        animate={animate}
-        kind="agent"
-        name={name}
-        showTitle={false}
-        size={size}
-      />
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex items-center justify-center rounded-[5px] bg-white p-[1.5px] shadow-xs ring-1 ring-black/5"
-        data-channel-badge={channel}
-      >
-        <ChannelBrandIcon channel={channel} size={badgeSize} />
-      </span>
     </span>
   );
 }
