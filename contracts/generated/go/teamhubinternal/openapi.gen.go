@@ -4180,18 +4180,23 @@ type InternalIMChannelBindingList struct {
 type InternalIMChannelInboundRequest struct {
 	AdapterStatePatch   *map[string]interface{} `json:"adapter_state_patch,omitempty"`
 	AttachmentUploadIds *[]string               `json:"attachment_upload_ids,omitempty"`
+	ContextMessageIds   *[]Id                   `json:"context_message_ids,omitempty"`
 	ExternalId          string                  `json:"external_id"`
+	QuotedText          *string                 `json:"quoted_text,omitempty"`
 	SenderExternalId    string                  `json:"sender_external_id"`
 	Text                *string                 `json:"text,omitempty"`
 }
 
 // InternalIMChannelInboundResponse defines model for InternalIMChannelInboundResponse.
 type InternalIMChannelInboundResponse struct {
-	Accepted      bool                                 `json:"accepted"`
-	Kind          InternalIMChannelInboundResponseKind `json:"kind"`
-	NextPrompt    *string                              `json:"next_prompt,omitempty"`
-	ReplyHintCode *string                              `json:"reply_hint_code,omitempty"`
-	RoomId        *string                              `json:"room_id,omitempty"`
+	Accepted bool                                 `json:"accepted"`
+	Kind     InternalIMChannelInboundResponseKind `json:"kind"`
+
+	// MessageId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
+	MessageId     *Id     `json:"message_id,omitempty"`
+	NextPrompt    *string `json:"next_prompt,omitempty"`
+	ReplyHintCode *string `json:"reply_hint_code,omitempty"`
+	RoomId        *string `json:"room_id,omitempty"`
 }
 
 // InternalIMChannelInboundResponseKind defines model for InternalIMChannelInboundResponse.Kind.

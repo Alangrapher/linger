@@ -31,6 +31,7 @@ export interface AttachmentUploadInput {
 
 export interface PostMessageOptions {
   readonly attachmentUploadIds?: readonly string[];
+  readonly contextMessageIds?: readonly string[];
 }
 
 export interface SseEvent {
@@ -60,7 +61,11 @@ export interface IMessageTeamHub {
     idempotencyKey: string,
     text: string,
     options?: PostMessageOptions,
-  ): Promise<TeamHubResult<void>>;
+  ): Promise<TeamHubResult<void | { readonly messageId?: string }>>;
+  listMessages?(
+    roomId: string,
+    limit?: number,
+  ): Promise<TeamHubResult<readonly TeamHubMessage[]>>;
   uploadAttachment?(
     roomId: string,
     input: AttachmentUploadInput,
@@ -264,20 +269,51 @@ export class IMessageTeamHubClient implements IMessageTeamHub {
     idempotencyKey: string,
     text: string,
     options?: PostMessageOptions,
-  ): Promise<TeamHubResult<void>> {
+  ): Promise<TeamHubResult<void | { readonly messageId?: string }>> {
     const attachmentUploadIds = options?.attachmentUploadIds;
+    const contextMessageIds = options?.contextMessageIds;
     const body: Schemas["MessageCreateRequest"] = {
       raw_message: text,
       segments: text ? [{ type: "text", content: text }] : [],
       ...(attachmentUploadIds && attachmentUploadIds.length > 0
         ? { attachment_upload_ids: [...attachmentUploadIds] }
         : {}),
+      ...(contextMessageIds && contextMessageIds.length > 0
+        ? { context_message_ids: [...contextMessageIds] }
+        : {}),
     };
-    return this.#send(
+    const response = await this.#call(
       `/v0/rooms/${encodeURIComponent(roomId)}/messages`,
-      body,
-      { "idempotency-key": idempotencyKey },
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": idempotencyKey,
+        },
+      },
     );
+    if (!response.ok) return response;
+    try {
+      const created = (await response.value.json()) as { id?: unknown };
+      const messageId =
+        typeof created?.id === "string" && created.id.trim()
+          ? created.id.trim()
+          : undefined;
+      return { ok: true, value: messageId ? { messageId } : undefined };
+    } catch {
+      return { ok: true, value: undefined };
+    }
+  }
+
+  async listMessages(
+    roomId: string,
+    limit = 50,
+  ): Promise<TeamHubResult<readonly TeamHubMessage[]>> {
+    const result = await this.#json<Schemas["MessagePage"]>(
+      `/v0/rooms/${encodeURIComponent(roomId)}/messages?limit=${encodeURIComponent(String(limit))}`,
+    );
+    return result.ok ? { ok: true, value: result.value.items } : result;
   }
 
   async uploadAttachment(

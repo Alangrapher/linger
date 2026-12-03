@@ -1,11 +1,13 @@
-import { createCipheriv, createDecipheriv } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 
 import { createJsonLogger } from "@linger/service-kit/node";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   extractWeChatInboundText,
+  extractWeChatQuoteReference,
   parseWeixinApiJson,
+  resolveWeChatPartialQuote,
   WeChatClawBotAdapter,
   WeChatPairingManager,
 } from "../../src/channels/providers/wechat-ilink.js";
@@ -61,6 +63,126 @@ describe("extractWeChatInboundText", () => {
         message_type: 1,
         group_id: "grp_1",
         item_list: [{ type: 1, text_item: { text: "group msg" } }],
+      }),
+    ).toBeUndefined();
+  });
+
+  it("extracts inline ref_msg metadata and ID-only cached contextMessageIds without altering reply text", () => {
+    const inlineMsg = {
+      message_type: 1,
+      item_list: [
+        {
+          type: 1,
+          text_item: { text: "Where did this list come from?" },
+          ref_msg: {
+            title: "Weekly priorities",
+            message_item: {
+              type: 1,
+              text_item: { text: "Weekly priorities\n1. Ship release" },
+            },
+          },
+        },
+      ],
+    };
+    expect(extractWeChatInboundText(inlineMsg)).toBe(
+      "Where did this list come from?",
+    );
+    expect(extractWeChatQuoteReference(inlineMsg)).toEqual({
+      quotedText: "Weekly priorities\n1. Ship release",
+    });
+
+    expect(
+      extractWeChatQuoteReference({
+        message_type: 1,
+        item_list: [
+          {
+            type: 1,
+            text_item: { text: "Summarize this PDF" },
+            ref_msg: {
+              message_item: {
+                type: 4,
+                file_item: { file_name: "q4-plan.pdf" },
+              },
+            },
+          },
+        ],
+      }),
+    ).toEqual({ quotedText: "q4-plan.pdf" });
+
+    expect(
+      extractWeChatQuoteReference(
+        {
+          message_type: 1,
+          item_list: [
+            {
+              type: 1,
+              text_item: { text: "Expand item 2" },
+              ref_msg: { svr_id: "9007199254740995001" },
+            },
+          ],
+        },
+        (id) =>
+          id === "9007199254740995001"
+            ? {
+                text: "1. Draft memo\n2. Review slides",
+                messageId: "message_room_1",
+              }
+            : undefined,
+      ),
+    ).toEqual({
+      contextMessageIds: ["message_room_1"],
+      quotedText: "1. Draft memo\n2. Review slides",
+    });
+
+    // Uncached ID-only reference reports a cache miss while leaving reply text clean.
+    expect(
+      extractWeChatQuoteReference({
+        message_type: 1,
+        item_list: [
+          {
+            type: 1,
+            text_item: { text: "Check again" },
+            ref_msg: { svr_id: "999999" },
+          },
+        ],
+      }),
+    ).toEqual({ cacheMissReferenceId: "999999" });
+  });
+
+  it("resolves WeChat partial_text selections with MD5 disambiguation", () => {
+    const full = "alpha beta gamma beta delta";
+    const expected = "beta gamma beta";
+    const md5 = createHash("md5").update(expected, "utf8").digest("hex");
+
+    expect(
+      resolveWeChatPartialQuote(full, {
+        start: "beta",
+        startindex: 0,
+        end: "beta",
+        endindex: 1,
+        quotemd5: md5,
+      }),
+    ).toBe(expected);
+
+    // Relative endindex=0 (first "beta" after start) resolves to the same slice.
+    expect(
+      resolveWeChatPartialQuote(full, {
+        start: "beta",
+        startindex: 0,
+        end: "beta",
+        endindex: 0,
+        quotemd5: md5,
+      }),
+    ).toBe(expected);
+
+    // Mismatched MD5 falls back to undefined so callers keep the full quote.
+    expect(
+      resolveWeChatPartialQuote(full, {
+        start: "beta",
+        startindex: 0,
+        end: "beta",
+        endindex: 1,
+        quotemd5: "00000000000000000000000000000000",
       }),
     ).toBeUndefined();
   });
@@ -203,7 +325,15 @@ describe("WeChatClawBotAdapter", () => {
       text: "You have 2 meetings.",
       roomSeq: 12,
     });
-    expect(outcome).toEqual({ ok: true });
+    expect(outcome).toEqual({
+      ok: true,
+      adapterStatePatch: {
+        quote_cache: [
+          { id: "9007199254740993999", text: "check my calendar" },
+          { id: "100", text: "You have 2 meetings." },
+        ],
+      },
+    });
     expect((sentBody?.msg as Record<string, unknown>)?.context_token).toBe(
       "ctx_abc",
     );
@@ -342,7 +472,15 @@ describe("WeChatClawBotAdapter", () => {
       bytes: fileBytes,
       roomSeq: 15,
     });
-    expect(outcome).toEqual({ ok: true });
+    expect(outcome).toEqual({
+      ok: true,
+      adapterStatePatch: {
+        quote_cache: [
+          { id: "9001", text: "image-1.png" },
+          { id: "200", text: "Trip Plan.txt" },
+        ],
+      },
+    });
     expect(uploadReqAesKeyHex).toHaveLength(32);
     expect(uploadedCiphertext).toBeDefined();
 
@@ -372,5 +510,143 @@ describe("WeChatClawBotAdapter", () => {
     expect(media?.aes_key).toBe(
       Buffer.from(uploadReqAesKeyHex, "utf8").toString("base64"),
     );
+  });
+
+  it("persists outbound message IDs in adapter_state, resolves svr_id and partial_text after restart, and downloads quoted media", async () => {
+    const outboundFetch: typeof fetch = vi.fn(async () => {
+      return new Response('{"ret":0,"message_id":9007199254740995001}', {
+        status: 200,
+      });
+    });
+    const firstAdapter = new WeChatClawBotAdapter({
+      bindingId: "imc_1",
+      botToken: "tok_1",
+      remoteUserId: "user_1@im.wechat",
+      logger: silentLogger(),
+      fetchImpl: outboundFetch,
+    });
+
+    const sent = await firstAdapter.sendText({
+      text: "Top priorities:\n1. Ship quote support\n2. Prepare deck",
+      roomSeq: 40,
+      teamHubMessageId: "message_out_40",
+    });
+    expect(sent.ok).toBe(true);
+    if (!sent.ok) throw new Error("expected ok");
+    expect(sent.adapterStatePatch).toEqual({
+      quote_cache: [
+        {
+          id: "9007199254740995001",
+          text: "Top priorities:\n1. Ship quote support\n2. Prepare deck",
+          messageId: "message_out_40",
+        },
+      ],
+    });
+
+    // Simulate a restart hydrated with persisted adapter_state.quote_cache.
+    const partialSlice = "1. Ship quote support";
+    const partialMd5 = createHash("md5")
+      .update(partialSlice, "utf8")
+      .digest("hex");
+    const refKey = Buffer.from("ffeeddccbbaa99887766554433221100", "hex");
+    const refPlain = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+    const enc = createCipheriv("aes-128-ecb", refKey, null);
+    const refCipher = Buffer.concat([enc.update(refPlain), enc.final()]);
+
+    const controller = new AbortController();
+    const received: {
+      text: string;
+      contextMessageIds?: readonly string[];
+      quotedText?: string;
+      attachmentCount: number;
+    }[] = [];
+    let poll = 0;
+
+    const restartedFetch: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.includes("notifystart") || url.includes("notifystop")) {
+        return new Response(JSON.stringify({ ret: 0 }), { status: 200 });
+      }
+      if (url.includes("getupdates")) {
+        poll += 1;
+        if (poll === 1) {
+          return new Response(
+            `{"ret":0,"get_updates_buf":"buf_q1","msgs":[` +
+              `{"message_id":9007199254740995002,"from_user_id":"user_1@im.wechat","message_type":1,"item_list":[{"type":1,"text_item":{"text":"Which sources fed this?"},"ref_msg":{"svr_id":9007199254740995001}}]},` +
+              `{"message_id":9007199254740995003,"from_user_id":"user_1@im.wechat","message_type":1,"item_list":[{"type":1,"text_item":{"text":"Start with this one"},"ref_msg":{"svr_id":9007199254740995001,"partial_text":{"start":"1.","startindex":0,"end":"support","endindex":0,"quotemd5":"${partialMd5}"}}}]},` +
+              `{"message_id":9007199254740995004,"from_user_id":"user_1@im.wechat","message_type":1,"item_list":[{"type":1,"text_item":{"text":"Describe this screenshot"},"ref_msg":{"title":"Chart","message_item":{"type":2,"image_item":{"media":{"full_url":"https://cdn.example/ref-img","aes_key":"${refKey.toString("base64")}"}}}}}]}` +
+              `]}`,
+            { status: 200 },
+          );
+        }
+        controller.abort();
+        return new Response(JSON.stringify({ ret: 0, msgs: [] }), {
+          status: 200,
+        });
+      }
+      if (url === "https://cdn.example/ref-img") {
+        return new Response(new Uint8Array(refCipher), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const restartedAdapter = new WeChatClawBotAdapter({
+      bindingId: "imc_1",
+      botToken: "tok_1",
+      remoteUserId: "user_1@im.wechat",
+      initialState: sent.adapterStatePatch,
+      logger: silentLogger(),
+      fetchImpl: restartedFetch,
+    });
+
+    await restartedAdapter.start({
+      signal: controller.signal,
+      onInbound: async (msg) => {
+        received.push({
+          text: msg.text,
+          ...(msg.contextMessageIds
+            ? { contextMessageIds: msg.contextMessageIds }
+            : {}),
+          ...(msg.quotedText ? { quotedText: msg.quotedText } : {}),
+          attachmentCount: msg.attachments?.length ?? 0,
+        });
+      },
+      onStatus: async () => {},
+    });
+
+    expect(received).toEqual([
+      {
+        text: "Which sources fed this?",
+        contextMessageIds: ["message_out_40"],
+        quotedText: "Top priorities:\n1. Ship quote support\n2. Prepare deck",
+        attachmentCount: 0,
+      },
+      {
+        text: "Start with this one",
+        contextMessageIds: ["message_out_40"],
+        quotedText: "1. Ship quote support",
+        attachmentCount: 0,
+      },
+      {
+        text: "Describe this screenshot",
+        quotedText: "Chart",
+        attachmentCount: 1,
+      },
+    ]);
+
+    const inboundPatch = restartedAdapter.recordInboundMessageId(
+      "9007199254740995002",
+      "message_in_41",
+    );
+    expect(
+      (
+        inboundPatch?.quote_cache as {
+          id: string;
+          messageId?: string;
+        }[]
+      )?.find((entry) => entry.id === "9007199254740995002")?.messageId,
+    ).toBe("message_in_41");
   });
 });

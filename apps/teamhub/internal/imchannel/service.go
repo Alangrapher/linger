@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -46,9 +47,12 @@ const (
 )
 
 var (
-	radioNumberRe    = regexp.MustCompile(`^\d+$`)
-	checkboxNumberRe = regexp.MustCompile(`^\d+(\s*,\s*\d+)*$`)
-	keyUnsafeRe      = regexp.MustCompile(`[^A-Za-z0-9._:-]`)
+	radioNumberRe     = regexp.MustCompile(`^\d+$`)
+	checkboxNumberRe  = regexp.MustCompile(`^\d+(\s*,\s*\d+)*$`)
+	keyUnsafeRe       = regexp.MustCompile(`[^A-Za-z0-9._:-]`)
+	mdLinkRe          = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]+\)`)
+	mdHeadingPrefixRe = regexp.MustCompile(`(?m)^\s{0,3}(?:#{1,6}\s+|>\s?|[*+-]\s+)`)
+	mdEmphasisRe      = regexp.MustCompile("(?s)\\*\\*|__|~~|`")
 )
 
 // Store is the persistence surface imchannel reads and writes; *store.Queries implements it.
@@ -71,6 +75,7 @@ type Store interface {
 type Collaboration interface {
 	OpenAnotherMeChannel(ctx context.Context, accountID, tenantID string, channel httpapi.RoomChannel) (collaboration.DirectRoom, error)
 	CreateMessage(ctx context.Context, accountID, roomID string, request httpapi.MessageCreateRequest, content collaboration.MessageContent, key string) (idempotency.Result, error)
+	ListMessages(ctx context.Context, accountID, roomID string, page collaboration.Page, stages collaboration.MessageReadStages) (httpapi.MessagePage, error)
 	ListRoomEvents(ctx context.Context, accountID, roomID string, after int64, limit int32) (collaboration.RoomEventPage, error)
 }
 
@@ -175,6 +180,8 @@ type InboundInput struct {
 	SenderExternalID    string
 	Text                string
 	AttachmentUploadIDs []string
+	ContextMessageIDs   []string
+	QuotedText          string
 	AdapterStatePatch   map[string]any
 }
 
@@ -183,6 +190,7 @@ type InboundResult struct {
 	Accepted      bool
 	Kind          string
 	RoomID        string
+	MessageID     string
 	ReplyHintCode string
 	NextPrompt    string
 }
@@ -656,14 +664,17 @@ func (s *Service) IngestInbound(ctx context.Context, bindingID string, input Inb
 	}
 	roomID := opened.Room.Id
 
-	// Only pure text replies (no attachments) interact with the active pending card.
-	if text != "" && len(input.AttachmentUploadIDs) == 0 {
+	// Only plain text replies without attachments or explicit quote context interact with the active pending card.
+	hasQuoteContext := len(input.ContextMessageIDs) > 0 || strings.TrimSpace(input.QuotedText) != ""
+	if text != "" && len(input.AttachmentUploadIDs) == 0 && !hasQuoteContext {
 		if handled, result, err := s.tryAnswerPendingCard(ctx, binding, roomID, text); err != nil {
 			return InboundResult{}, err
 		} else if handled {
 			return result, nil
 		}
 	}
+
+	contextIDs := s.resolveInboundContextMessageIDs(ctx, binding.AccountID, roomID, input.ContextMessageIDs, input.QuotedText)
 
 	segments := []httpapi.MessageSegment{}
 	if text != "" {
@@ -681,18 +692,141 @@ func (s *Service) IngestInbound(ctx context.Context, bindingID string, input Inb
 		ids := append([]string(nil), input.AttachmentUploadIDs...)
 		req.AttachmentUploadIds = &ids
 	}
+	if len(contextIDs) > 0 {
+		ids := append([]string(nil), contextIDs...)
+		req.ContextMessageIds = &ids
+	}
 	content, err := collaboration.NormalizeMessageCreateRequest(req)
+	if err != nil && req.ContextMessageIds != nil {
+		// Drop invalid context IDs rather than refusing the user's message.
+		req.ContextMessageIds = nil
+		content, err = collaboration.NormalizeMessageCreateRequest(req)
+	}
 	if err != nil {
 		return InboundResult{}, ErrInvalid
 	}
 	key := buildInboundIdempotencyKey(binding.Provider, input.ExternalID)
-	if _, err := s.collab.CreateMessage(ctx, binding.AccountID, roomID, req, content, key); err != nil {
+	created, err := s.collab.CreateMessage(ctx, binding.AccountID, roomID, req, content, key)
+	if errors.Is(err, collaboration.ErrInvalidMessageContext) && req.ContextMessageIds != nil {
+		// Stale or oversized context references must not block inbound delivery.
+		req.ContextMessageIds = nil
+		if fallbackContent, normErr := collaboration.NormalizeMessageCreateRequest(req); normErr == nil {
+			created, err = s.collab.CreateMessage(ctx, binding.AccountID, roomID, req, fallbackContent, key)
+		}
+	}
+	if err != nil {
 		if errors.Is(err, idempotency.ErrConflict) {
 			return InboundResult{Accepted: true, Kind: "message", RoomID: roomID}, nil
 		}
 		return InboundResult{}, err
 	}
-	return InboundResult{Accepted: true, Kind: "message", RoomID: roomID}, nil
+	return InboundResult{
+		Accepted:  true,
+		Kind:      "message",
+		RoomID:    roomID,
+		MessageID: extractCreatedMessageID(created.Body),
+	}, nil
+}
+
+func (s *Service) resolveInboundContextMessageIDs(ctx context.Context, accountID, roomID string, explicit []string, quotedText string) []string {
+	if len(explicit) > 0 {
+		seen := make(map[string]struct{}, len(explicit))
+		out := make([]string, 0, len(explicit))
+		for _, raw := range explicit {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	if strings.TrimSpace(quotedText) == "" {
+		return nil
+	}
+	page, err := s.collab.ListMessages(ctx, accountID, roomID, collaboration.Page{Limit: 50}, nil)
+	if err != nil {
+		return nil
+	}
+	if matched := matchQuotedMessageID(page.Items, quotedText); matched != "" {
+		return []string{matched}
+	}
+	return nil
+}
+
+func normalizeQuoteText(raw string) string {
+	s := strings.ReplaceAll(raw, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = mdLinkRe.ReplaceAllString(s, "$1")
+	s = mdHeadingPrefixRe.ReplaceAllString(s, "")
+	s = mdEmphasisRe.ReplaceAllString(s, "")
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func matchQuotedMessageID(items []httpapi.Message, quoted string) string {
+	needle := normalizeQuoteText(quoted)
+	if needle == "" {
+		return ""
+	}
+	type candidate struct {
+		id          string
+		body        string
+		attachments []string
+	}
+	candidates := make([]candidate, 0, len(items))
+	for _, item := range items {
+		atts := make([]string, 0, len(item.Attachments))
+		for _, att := range item.Attachments {
+			if name := strings.TrimSpace(att.Filename); name != "" {
+				atts = append(atts, name)
+			}
+		}
+		candidates = append(candidates, candidate{
+			id:          item.Id,
+			body:        normalizeQuoteText(item.RawMessage),
+			attachments: atts,
+		})
+	}
+	for i := len(candidates) - 1; i >= 0; i-- {
+		c := candidates[i]
+		if c.body == needle {
+			return c.id
+		}
+		for _, name := range c.attachments {
+			if name == needle {
+				return c.id
+			}
+		}
+	}
+	for i := len(candidates) - 1; i >= 0; i-- {
+		c := candidates[i]
+		if c.body == "" {
+			continue
+		}
+		if strings.Contains(c.body, needle) || (utf8.RuneCountInString(c.body) >= 4 && strings.Contains(needle, c.body)) {
+			return c.id
+		}
+	}
+	return ""
+}
+
+func extractCreatedMessageID(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return ""
+	}
+	return strings.TrimSpace(payload.ID)
 }
 
 func decodePendingCard(raw []byte) (pendingCardRecord, bool) {

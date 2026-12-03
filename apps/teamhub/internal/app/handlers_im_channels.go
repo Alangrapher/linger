@@ -244,6 +244,12 @@ func (a *App) ingestInternalIMChannelInbound(c *gin.Context) {
 	if request.AttachmentUploadIds != nil {
 		input.AttachmentUploadIDs = append([]string(nil), (*request.AttachmentUploadIds)...)
 	}
+	if request.ContextMessageIds != nil {
+		input.ContextMessageIDs = append([]string(nil), (*request.ContextMessageIds)...)
+	}
+	if request.QuotedText != nil {
+		input.QuotedText = *request.QuotedText
+	}
 	if request.AdapterStatePatch != nil {
 		input.AdapterStatePatch = *request.AdapterStatePatch
 	}
@@ -258,6 +264,10 @@ func (a *App) ingestInternalIMChannelInbound(c *gin.Context) {
 	if result.RoomID != "" {
 		v := result.RoomID
 		resp.RoomId = &v
+	}
+	if result.MessageID != "" {
+		v := result.MessageID
+		resp.MessageId = &v
 	}
 	if result.ReplyHintCode != "" {
 		v := result.ReplyHintCode

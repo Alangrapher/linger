@@ -8,6 +8,7 @@ import {
   formatPendingCard,
   formatUnsupportedCardNotice,
   isReachableExternalUrl,
+  matchQuotedRoomMessage,
   parseNumberedAnswer,
   type CardFormattingHints,
   type DecisionCardLike,
@@ -66,6 +67,8 @@ export type Admission =
       readonly text: string;
       readonly attachments: readonly InboundAttachment[];
       readonly chatId?: number;
+      readonly replyToGuid?: string;
+      readonly replyToText?: string;
     }
   | { readonly accept: false; readonly reason: string };
 
@@ -78,6 +81,8 @@ const MAX_INBOUND_ATTACHMENTS = 5;
 const MAX_INBOUND_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const MAX_OUTBOUND_DOCUMENT_BYTES = 50 * 1024 * 1024;
 const STAGED_CLEANUP_DELAY_MS = 60_000;
+const MAX_MESSAGE_REFS = 100;
+const MAX_RECENT_OUTBOUND = 20;
 
 const MEDIA_TYPE_EXTENSIONS: Record<string, string> = {
   "text/markdown": ".md",
@@ -178,11 +183,20 @@ export function admitInbound(
   const attachments = inboundAttachments(message.attachments);
   if (!text && attachments.length === 0)
     return { accept: false, reason: "empty" };
+  const replyToGuid =
+    message.thread_originator_guid?.trim() ||
+    message.reply_to_guid?.trim() ||
+    undefined;
+  const replyToText = replyToGuid
+    ? message.reply_to_text?.trim() || undefined
+    : undefined;
   return {
     accept: true,
     text,
     attachments,
     ...(typeof message.chat_id === "number" ? { chatId: message.chat_id } : {}),
+    ...(replyToGuid ? { replyToGuid } : {}),
+    ...(replyToText ? { replyToText } : {}),
   };
 }
 
@@ -489,6 +503,10 @@ export class IMessageChannel {
   // from chat.db metadata and inbound rows so cross-alias self-chats are skipped.
   readonly #learnedSelfHandles = new Set<string>();
   readonly #selfChats = new Set<number>();
+  readonly #recentOutbound: {
+    readonly text: string;
+    readonly messageId: string;
+  }[] = [];
   #localHandlesLoaded = false;
   readonly #pendingCleanups = new Set<() => Promise<void>>();
   readonly #cleanupTimers = new Set<NodeJS.Timeout>();
@@ -748,6 +766,7 @@ export class IMessageChannel {
         roomSeq: undefined,
         inFlightSeq: null,
         pendingCard: null,
+        messageRefs: undefined,
       });
     } else {
       store.update({ ...(serverUrl ? { serverUrl } : {}) });
@@ -853,7 +872,7 @@ export class IMessageChannel {
     store.update({ inFlightSeq: roomSeq, pendingCard: null });
     let sent = true;
     for (const chunk of chunks) {
-      if (!(await this.#sendOne(target, chunk))) {
+      if (!(await this.#sendOne(target, chunk, undefined, message.id))) {
         sent = false;
         break;
       }
@@ -861,7 +880,7 @@ export class IMessageChannel {
     let filesSent = 0;
     if (sent && documents.length > 0) {
       for (const doc of documents) {
-        const ok = await this.#sendDocument(target, doc);
+        const ok = await this.#sendDocument(target, doc, message.id);
         if (ok) filesSent += 1;
       }
     }
@@ -885,6 +904,7 @@ export class IMessageChannel {
   async #sendDocument(
     target: IMsgSendTarget,
     doc: OutboundDocument,
+    teamHubMessageId?: string,
   ): Promise<boolean> {
     const { teamhub, log, t } = this.#options;
     const fallback = async (reason: string): Promise<boolean> => {
@@ -896,7 +916,7 @@ export class IMessageChannel {
       const fallbackText = isReachableExternalUrl(link)
         ? t(m.openDocument, { name: doc.label, link })
         : t(m.openDocumentInApp, { name: doc.label });
-      return this.#sendOne(target, fallbackText);
+      return this.#sendOne(target, fallbackText, undefined, teamHubMessageId);
     };
     if (!teamhub.downloadDocument) return fallback("unsupported");
     const downloaded = await teamhub.downloadDocument(
@@ -938,9 +958,12 @@ export class IMessageChannel {
     }
     // Sending with the filename caption gives imsg reliable text-based
     // receipt verification.
-    const ok = await this.#sendOne(target, safeName, {
-      file: staged.filePath,
-    });
+    const ok = await this.#sendOne(
+      target,
+      safeName,
+      { file: staged.filePath },
+      teamHubMessageId,
+    );
     this.#scheduleCleanup(staged.cleanup);
     if (!ok) return fallback("send_failed");
     return true;
@@ -957,18 +980,103 @@ export class IMessageChannel {
     this.#cleanupTimers.add(timer);
   }
 
+  #rememberMessageRef(
+    guid: string | undefined,
+    messageId: string | undefined,
+  ): void {
+    const cleanGuid = guid?.trim();
+    const cleanMessageId = messageId?.trim();
+    if (!cleanGuid || !cleanMessageId) return;
+    const current = this.#options.store.get().messageRefs ?? [];
+    const next = current.filter((item) => item.guid !== cleanGuid);
+    next.push({ guid: cleanGuid, messageId: cleanMessageId });
+    this.#options.store.update({
+      messageRefs: next.slice(-MAX_MESSAGE_REFS),
+    });
+  }
+
+  #lookupMessageRef(guid: string | undefined): string | undefined {
+    const cleanGuid = guid?.trim();
+    if (!cleanGuid) return undefined;
+    const current = this.#options.store.get().messageRefs;
+    if (!current || current.length === 0) return undefined;
+    for (let index = current.length - 1; index >= 0; index -= 1) {
+      if (current[index]!.guid === cleanGuid) return current[index]!.messageId;
+    }
+    return undefined;
+  }
+
+  #recordRecentOutbound(text: string, messageId: string): void {
+    const cleanText = text.trim();
+    const cleanMessageId = messageId.trim();
+    if (!cleanText || !cleanMessageId) return;
+    this.#recentOutbound.push({ text: cleanText, messageId: cleanMessageId });
+    if (this.#recentOutbound.length > MAX_RECENT_OUTBOUND) {
+      this.#recentOutbound.splice(
+        0,
+        this.#recentOutbound.length - MAX_RECENT_OUTBOUND,
+      );
+    }
+  }
+
+  #matchOutboundEcho(message: IMsgMessage): void {
+    const guid = message.guid?.trim();
+    const text = message.text?.trim();
+    if (!guid || !text || this.#recentOutbound.length === 0) return;
+    const index = this.#recentOutbound.findIndex((item) => item.text === text);
+    if (index < 0) return;
+    const [matched] = this.#recentOutbound.splice(index, 1);
+    if (matched) this.#rememberMessageRef(guid, matched.messageId);
+  }
+
+  async #resolveReplyContextMessageId(
+    replyToGuid: string | undefined,
+    replyToText: string | undefined,
+  ): Promise<string | undefined> {
+    const cached = this.#lookupMessageRef(replyToGuid);
+    if (cached) return cached;
+    if (!replyToText || !this.#roomId || !this.#options.teamhub.listMessages)
+      return undefined;
+    const listed = await this.#options.teamhub.listMessages(this.#roomId, 50);
+    if (!listed.ok) return undefined;
+    return matchQuotedRoomMessage(
+      listed.value.map((item) => ({
+        id: item.id,
+        rawMessage: item.raw_message,
+        ...(item.attachments?.length
+          ? {
+              attachmentFilenames: item.attachments.map(
+                (attachment) => attachment.filename,
+              ),
+            }
+          : {}),
+      })),
+      replyToText,
+    );
+  }
+
   // At most once: only a send imsg proves was never dispatched is retried.
   async #sendOne(
     target: IMsgSendTarget,
     text: string,
     options?: IMsgSendOptions,
+    teamHubMessageId?: string,
   ): Promise<boolean> {
     const { transport, log } = this.#options;
     let waited = 0;
     for (let attempt = 1; attempt <= SEND_ATTEMPTS; ) {
       if (this.#stopped) return false;
       const result = await transport.send(target, text, options);
-      if (result.ok) return true;
+      if (result.ok) {
+        if (teamHubMessageId) {
+          if (result.guid) {
+            this.#rememberMessageRef(result.guid, teamHubMessageId);
+          } else {
+            this.#recordRecentOutbound(text, teamHubMessageId);
+          }
+        }
+        return true;
+      }
       if (result.notRunning) {
         // Nothing was dispatched, so waiting for imsg costs no attempt.
         if (waited >= SEND_NOT_RUNNING_MAX_MS) break;
@@ -996,34 +1104,36 @@ export class IMessageChannel {
     if (message.id <= this.#highestSeen) return;
     this.#highestSeen = message.id;
     this.#queue.push(message);
-    this.#draining ??= this.#drain().finally(() => {
-      this.#draining = undefined;
-    });
+    this.#draining ??= this.#drain();
   }
 
   // One row at a time, in order; a row is done before the cursor moves past.
   async #drain(): Promise<void> {
     let failures = 0;
-    while (this.#queue.length > 0 && !this.#stopped) {
-      if (this.#state !== "running") {
-        await this.#gate;
-        continue;
+    try {
+      while (this.#queue.length > 0 && !this.#stopped) {
+        if (this.#state !== "running") {
+          await this.#gate;
+          continue;
+        }
+        let step: Step;
+        try {
+          step = await this.#inbound(this.#queue[0]!);
+        } catch (error) {
+          // The session restarts and reopens the gate.
+          this.#unexpected(error);
+          step = "retry";
+        }
+        if (step === "done") {
+          this.#queue.shift();
+          failures = 0;
+        } else if (step === "retry") {
+          failures += 1;
+          await this.#sleep(backoff(failures));
+        }
       }
-      let step: Step;
-      try {
-        step = await this.#inbound(this.#queue[0]!);
-      } catch (error) {
-        // The session restarts and reopens the gate.
-        this.#unexpected(error);
-        step = "retry";
-      }
-      if (step === "done") {
-        this.#queue.shift();
-        failures = 0;
-      } else if (step === "retry") {
-        failures += 1;
-        await this.#sleep(backoff(failures));
-      }
+    } finally {
+      this.#draining = undefined;
     }
   }
 
@@ -1033,7 +1143,9 @@ export class IMessageChannel {
     if (message.is_from_me === false) await this.#ensureLocalHandlesLoaded();
     const admission = admitInbound(message, handles, this.#knownSelfHandles());
     if (!admission.accept) {
-      if (
+      if (admission.reason === "from_me") {
+        this.#matchOutboundEcho(message);
+      } else if (
         admission.reason === "self_account" &&
         typeof message.chat_id === "number"
       ) {
@@ -1090,6 +1202,7 @@ export class IMessageChannel {
       pending &&
       admission.text &&
       admission.attachments.length === 0 &&
+      !admission.replyToGuid &&
       (!("chatId" in pending.chatTarget) ||
         pending.chatTarget.chatId === admission.chatId)
     ) {
@@ -1167,20 +1280,45 @@ export class IMessageChannel {
       });
       return done();
     }
-    const result =
-      attachmentUploadIds.length > 0
-        ? await teamhub.postMessage(
+    const contextMessageId =
+      admission.replyToGuid || admission.replyToText
+        ? await this.#resolveReplyContextMessageId(
+            admission.replyToGuid,
+            admission.replyToText,
+          )
+        : undefined;
+    const postWithContext = (withContext: boolean) => {
+      const options =
+        attachmentUploadIds.length > 0 || (withContext && contextMessageId)
+          ? {
+              ...(attachmentUploadIds.length > 0
+                ? { attachmentUploadIds }
+                : {}),
+              ...(withContext && contextMessageId
+                ? { contextMessageIds: [contextMessageId] }
+                : {}),
+            }
+          : undefined;
+      return options
+        ? teamhub.postMessage(
             this.#roomId!,
             inboundIdempotencyKey(message),
             admission.text,
-            { attachmentUploadIds },
+            options,
           )
-        : await teamhub.postMessage(
+        : teamhub.postMessage(
             this.#roomId!,
             inboundIdempotencyKey(message),
             admission.text,
           );
+    };
+    let result = await postWithContext(true);
+    if (!result.ok && result.status === 400 && contextMessageId) {
+      // Drop stale or oversized context references instead of skipping the message.
+      result = await postWithContext(false);
+    }
     if (result.ok) {
+      this.#rememberMessageRef(message.guid, result.value?.messageId);
       log.info("imessage.inbound_posted", {
         rowid: message.id,
         attachments: attachmentUploadIds.length || undefined,

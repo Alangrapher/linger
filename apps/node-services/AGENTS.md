@@ -50,8 +50,12 @@
   TeamHub (`im_channel_bindings`) and are read over `teamhub-internal` on
   startup, `POST /v1/channels:reconcile`, and periodic fallback polls. It bridges
   multi-question (with free-text Other) and approval cards, uploads inbound IM
-  attachments, and delivers outbound attachments and Documents (preserving
-  Markdown Documents as `<title>.md`). Meta contexts for channel Rooms also carry
+  attachments, resolves WeChat quoted replies (`ref_msg` inline text/media,
+  `svr_id` via a bounded `quote_cache` in `adapter_state`, and `partial_text`
+  selections) into native TeamHub Room `context_message_ids` (matching recent
+  Room history via `quoted_text` when an ID mapping is absent), and delivers
+  outbound attachments and Documents (preserving Markdown Documents as
+  `<title>.md`). Meta contexts for channel Rooms also carry
   `room_channel` from TeamHub so the Agent avoids interactive HTML chat cards
   and reaction-only acknowledgments in external messaging channels without
   altering normal Rooms.

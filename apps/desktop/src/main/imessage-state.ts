@@ -64,6 +64,12 @@ const pendingCard = z.union([
 ]);
 export type PendingCard = z.infer<typeof pendingCard>;
 
+const messageRef = z.object({
+  guid: z.string().min(1),
+  messageId: z.string().min(1),
+});
+export type MessageRef = z.infer<typeof messageRef>;
+
 const channelState = z.object({
   // The server and Human Actor the bridge first ran for; it follows no other.
   serverUrl: z.string().optional(),
@@ -78,6 +84,8 @@ const channelState = z.object({
   // A room_seq whose sends started but did not finish; never sent again.
   inFlightSeq: z.number().int().nullable().optional(),
   pendingCard: pendingCard.nullable().optional(),
+  // Bounded mapping from iMessage GUIDs to TeamHub Room Message IDs for inline replies.
+  messageRefs: z.array(messageRef).optional(),
 });
 export type ChannelState = z.infer<typeof channelState>;
 

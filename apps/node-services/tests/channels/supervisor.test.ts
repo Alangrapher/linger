@@ -60,6 +60,8 @@ class FakeAdapter implements ChannelAdapter {
   async setTyping(active: boolean): Promise<void> {
     this.typing.push(active);
   }
+
+  recordInboundMessageId?: ChannelAdapter["recordInboundMessageId"];
 }
 
 describe("ChannelSupervisor", () => {
@@ -553,6 +555,131 @@ describe("ChannelSupervisor", () => {
     expect(adapter.sent.map((m) => m.text)).toEqual(["Reply right away"]);
 
     releaseTyping();
+    await supervisor.stop();
+  });
+
+  it("forwards quote context and teamHubMessageId and persists adapterStatePatch on outbound and inbound", async () => {
+    const adapter = new FakeAdapter();
+    const recordedInbound: [string, string][] = [];
+    adapter.sendText = async (message) => {
+      adapter.sent.push(message);
+      return {
+        ok: true,
+        adapterStatePatch: {
+          quote_cache: [
+            {
+              id: "wx_out_1",
+              text: message.text,
+              messageId: message.teamHubMessageId,
+            },
+          ],
+        },
+      };
+    };
+    adapter.recordInboundMessageId = (externalId, teamHubMessageId) => {
+      recordedInbound.push([externalId, teamHubMessageId]);
+      return {
+        quote_cache: [
+          { id: externalId, text: "hi", messageId: teamHubMessageId },
+        ],
+      };
+    };
+    const reports: InternalIMChannelStatusReport[] = [];
+    const inbounds: InternalIMChannelInboundRequest[] = [];
+    const outboundPage: InternalIMChannelOutboundPage = {
+      room_id: "room_1",
+      another_me_actor_id: "act_am",
+      human_actor_id: "act_human",
+      latest_room_seq: 12,
+      has_more: false,
+      items: [
+        {
+          room_seq: 12,
+          event_type: "message_created",
+          message_id: "m_12",
+          author_actor_id: "act_am",
+          author_kind: "agent",
+          message_kind: "conversation",
+          raw_message: "Cached reply",
+        },
+      ],
+    };
+
+    const teamHub: ChannelsTeamHubClient = {
+      async listEnabledBindings() {
+        return [
+          {
+            id: "imc_1",
+            tenant_id: "ten_1",
+            account_id: "acc_1",
+            human_actor_id: "act_human",
+            provider: "wechat",
+            enabled: true,
+            credentials: { bot_token: "tok" },
+            config: { remote_user_id: "u@im.wechat" },
+            adapter_state: {},
+            another_me_actor_id: "act_am",
+            another_me_room_id: "room_1",
+            outbound_room_id: "room_1",
+            outbound_room_seq: 11,
+            runtime_status: "connected",
+          },
+        ];
+      },
+      async reportStatus(_id, report) {
+        reports.push(report);
+      },
+      async ingestInbound(_id, req) {
+        inbounds.push(req);
+        return {
+          accepted: true,
+          kind: "message",
+          room_id: "room_1",
+          message_id: "m_13",
+        };
+      },
+      async listOutbound(_id, afterSeq) {
+        return {
+          ...outboundPage,
+          items: outboundPage.items.filter((ev) => ev.room_seq > afterSeq),
+        };
+      },
+    };
+
+    const supervisor = new ChannelSupervisor({
+      teamHub,
+      logger: silentLogger(),
+      createAdapter: () => adapter,
+    });
+    await supervisor.reconcile();
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(
+      reports.some(
+        (r) =>
+          r.touch_outbound === true &&
+          Array.isArray(r.adapter_state_patch?.quote_cache) &&
+          (
+            r.adapter_state_patch?.quote_cache as {
+              id: string;
+              messageId?: string;
+            }[]
+          )[0]?.messageId === "m_12",
+      ),
+    ).toBe(true);
+
+    await adapter.ctx!.onInbound({
+      externalId: "wx_in_1",
+      senderExternalId: "u@im.wechat",
+      text: "Follow-up",
+      contextMessageIds: ["m_12"],
+      quotedText: "Cached reply",
+      receivedAtMs: Date.now(),
+    });
+    expect(inbounds[0]?.context_message_ids).toEqual(["m_12"]);
+    expect(inbounds[0]?.quoted_text).toBe("Cached reply");
+    expect(recordedInbound).toEqual([["wx_in_1", "m_13"]]);
+
     await supervisor.stop();
   });
 });

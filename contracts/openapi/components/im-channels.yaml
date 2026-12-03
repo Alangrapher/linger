@@ -255,6 +255,14 @@ components:
           items:
             type: string
             minLength: 1
+        context_message_ids:
+          type: array
+          maxItems: 10
+          items:
+            $ref: "./common.yaml#/components/schemas/Id"
+        quoted_text:
+          type: string
+          maxLength: 4000
         adapter_state_patch:
           type: object
           additionalProperties: true
@@ -278,6 +286,8 @@ components:
             - no_another_me
         room_id:
           type: string
+        message_id:
+          $ref: "./common.yaml#/components/schemas/Id"
         reply_hint_code:
           type: string
         next_prompt:

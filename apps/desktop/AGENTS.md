@@ -1059,8 +1059,14 @@ Gateway and runs Agents. The daemon exits with the app.
   another or no service is skipped, a failed lookup retries), becomes the person's
   Message in that Room (`POST /v0/rooms/{id}/message-attachment-uploads` for
   up to five non-sticker attachments, then `POST /v0/rooms/{id}/messages`,
-  `Idempotency-Key: imessage:<guid>`); everything else only moves the row
-  cursor. Same-account self-chat is not supported, so outbound replies carry no
+  `Idempotency-Key: imessage:<guid>`); inline replies carrying
+  `thread_originator_guid` or `reply_to_guid` resolve to the referenced Room
+  Message via a bounded `messageRefs` (`guid` to TeamHub Message ID) map in
+  `state.json` or by matching `reply_to_text` against recent Room Messages
+  (`GET /v0/rooms/{id}/messages`) and attach it via native
+  `context_message_ids` without modifying the reply body; everything else only
+  moves the row cursor. Same-account self-chat is not supported, so outbound
+  replies carry no
   prefix and outbound target selection skips self-account chats and handles.
   A network, 5xx or 429 failure retries with the same
   key and holds the cursor; 401 holds it and marks the bridge `signed_out`;

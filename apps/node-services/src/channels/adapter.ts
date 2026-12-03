@@ -25,6 +25,8 @@ export interface InboundChannelMessage {
   readonly senderExternalId: string;
   readonly text: string;
   readonly attachments?: readonly InboundChannelAttachment[];
+  readonly contextMessageIds?: readonly string[];
+  readonly quotedText?: string;
   readonly receivedAtMs: number;
   readonly adapterStatePatch?: Record<string, unknown>;
 }
@@ -32,6 +34,7 @@ export interface InboundChannelMessage {
 export interface OutboundChannelMessage {
   readonly text: string;
   readonly roomSeq: number;
+  readonly teamHubMessageId?: string;
 }
 
 export interface OutboundChannelMedia {
@@ -39,6 +42,7 @@ export interface OutboundChannelMedia {
   readonly mediaType?: string;
   readonly bytes: Uint8Array;
   readonly roomSeq: number;
+  readonly teamHubMessageId?: string;
 }
 
 export type SendOutcome =
@@ -75,6 +79,11 @@ export interface ChannelAdapter {
   sendText(message: OutboundChannelMessage): Promise<SendOutcome>;
   sendMedia?(media: OutboundChannelMedia): Promise<SendOutcome>;
   setTyping?(active: boolean): Promise<void>;
+  /** Associates an external inbound message ID with its committed TeamHub Message ID for future quote lookups. */
+  recordInboundMessageId?(
+    externalId: string,
+    teamHubMessageId: string,
+  ): Record<string, unknown> | undefined;
 }
 
 export interface PairingPollResult {
