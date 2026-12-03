@@ -55,8 +55,10 @@ describe("DesktopIMessageCard", () => {
     fireEvent.click(toggle);
     expect(api.set).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("dialog", { name: "Give Another Me its own Apple ID" }),
-    ).toHaveTextContent("This Mac stops receiving your own iMessages.");
+      screen.getByRole("dialog", { name: "Use a separate Apple ID" }),
+    ).toHaveTextContent(
+      "Linger needs a separate Apple ID on this Mac to receive messages from your iPhone.",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(api.set).not.toHaveBeenCalled();
