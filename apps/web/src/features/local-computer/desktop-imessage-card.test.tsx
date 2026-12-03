@@ -143,7 +143,7 @@ describe("DesktopIMessageCard", () => {
     ).toBeNull();
   });
 
-  it("manages handles in a dialog without a redundant footer button", async () => {
+  it("lists the numbers inline and adds one in a dialog", async () => {
     const { api } = install({
       enabled: true,
       handles: ["me@icloud.com", "other@example.com"],
@@ -156,19 +156,14 @@ describe("DesktopIMessageCard", () => {
     } as never);
     render(<DesktopIMessageCard />);
 
-    expect(
-      await screen.findByText("me@icloud.com · other@example.com"),
-    ).toBeVisible();
-    expect(screen.queryByRole("textbox")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
-    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
-
+    expect(await screen.findByText("me@icloud.com")).toBeVisible();
+    expect(screen.getByText("other@example.com")).toBeVisible();
     const removeBtn = screen.getByRole("button", {
       name: "Remove me@icloud.com",
     });
     expect(removeBtn).toHaveAttribute("data-voice-risk", "never");
 
+    fireEvent.click(screen.getByRole("button", { name: "Add number" }));
     fireEvent.change(
       screen.getByRole("textbox", { name: "Phone number or email" }),
       { target: { value: "12345" } },

@@ -48,13 +48,11 @@ export function ChannelsSettingsPage() {
             {t(channelsMessages.title)}
           </button>
         ) : null}
-        <div className="flex items-center gap-2">
-          <h1 className="text-2xl text-foreground">
-            {detail
-              ? t(desktopIMessageMessages.label)
-              : t(channelsMessages.title)}
-          </h1>
-          {!detail ? (
+        {detail ? null : (
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl text-foreground">
+              {t(channelsMessages.title)}
+            </h1>
             <Hint
               align="start"
               className="rounded-full"
@@ -66,8 +64,8 @@ export function ChannelsSettingsPage() {
                 <Icon icon={InformationCircleIcon} size={15} />
               </span>
             </Hint>
-          ) : null}
-        </div>
+          </div>
+        )}
       </header>
 
       <div className="mt-6 flex min-w-0 flex-col gap-4">

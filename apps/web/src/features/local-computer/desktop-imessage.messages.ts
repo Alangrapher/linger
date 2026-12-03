@@ -44,8 +44,7 @@ export const desktopIMessageMessages = defineMessages("desktopIMessage", {
   handlesLabel: "Your numbers",
   handlesHint:
     "Another Me only reads messages from these numbers or Apple IDs.",
-  handlesEmptyModal: "No numbers added yet.",
-  manage: "Manage",
+  addNumber: "Add number",
   removeHandle: "Remove {handle}",
   handleInput: "Phone number or email",
   handlePlaceholder: "+1 415 555 0100 or name@icloud.com",
