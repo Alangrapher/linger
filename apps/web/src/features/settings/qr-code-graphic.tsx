@@ -35,10 +35,7 @@ export function QrCodeGraphic({
   return (
     <svg
       aria-label={label}
-      className={cn(
-        "size-52 rounded-xl bg-white p-2 shadow-outline",
-        className,
-      )}
+      className={cn("size-52 rounded-xl bg-white p-2", className)}
       role="img"
       shapeRendering="crispEdges"
       viewBox={viewBox}

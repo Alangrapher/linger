@@ -32,7 +32,7 @@ function renderPage(
 }
 
 describe("ChannelsSettingsPage", () => {
-  it("lists desktop iMessage and opens its dedicated detail page on macOS desktop builds", async () => {
+  it("shows iMessage as one card that expands in place", async () => {
     const win = window as unknown as { lingerDesktop?: unknown };
     const previous = win.lingerDesktop;
     win.lingerDesktop = {
@@ -67,14 +67,16 @@ describe("ChannelsSettingsPage", () => {
     };
     try {
       renderPage(api);
-      const imessageRow = await screen.findByRole("button", {
-        name: /iMessage/,
-      });
-      expect(screen.getByText("mac@icloud.com")).toBeInTheDocument();
-      fireEvent.click(imessageRow);
+      expect(
+        await screen.findByRole("heading", { name: "iMessage" }),
+      ).toBeVisible();
       expect(
         await screen.findByRole("switch", { name: "Use iMessage" }),
       ).toBeChecked();
+      expect(screen.getByText("mac@icloud.com")).toBeVisible();
+      const expand = screen.getAllByRole("button", { expanded: false })[0]!;
+      fireEvent.click(expand);
+      expect(expand).toHaveAttribute("aria-expanded", "true");
       expect(screen.getByText("me@icloud.com")).toBeInTheDocument();
     } finally {
       win.lingerDesktop = previous;

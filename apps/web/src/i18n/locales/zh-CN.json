@@ -35,7 +35,7 @@
     "sections": "设置分区",
     "account": "账号",
     "computers": "电脑",
-    "channels": "渠道",
+    "imessage": "iMessage",
     "models": "模型",
     "phones": "手机",
     "voice": "语音",
@@ -4061,9 +4061,5 @@
     "quickSetupUseModel": "使用模型",
     "quickSetupEnabling": "正在启用…",
     "quickSetupNoOnlineComputer": "未找到支持本地语音的在线电脑，你仍可使用云端转写。"
-  },
-  "channels": {
-    "title": "渠道",
-    "hint": "每个渠道都在独立 Room 中与 Another Me 对话"
   }
 }
