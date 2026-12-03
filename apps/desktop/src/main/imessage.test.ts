@@ -138,6 +138,18 @@ describe("IMessageModule", () => {
     expect((await f.module.refresh()).ready).toBe(false);
   });
 
+  it("checks again when turned back on", async () => {
+    const f = await setup({ installed: true });
+    const before = f.permissions.checks.mock.calls.length;
+    f.module.set({ enabled: true });
+    await vi.waitFor(() =>
+      expect(f.permissions.checks.mock.calls.length).toBeGreaterThan(before),
+    );
+    await vi.waitFor(() =>
+      expect(f.module.status().messagesAutomation).toBe("granted"),
+    );
+  });
+
   it("installs imsg when enabled", async () => {
     const f = await setup();
     expect(f.module.status().runtime).toBe("missing");
