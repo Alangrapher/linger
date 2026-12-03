@@ -14,12 +14,9 @@ export const desktopIMessageMessages = defineMessages("desktopIMessage", {
   otherAccount:
     "Signed in to another account. Toggle iMessage off and on to switch.",
   unreachable: "Cannot reach Linger. Retrying…",
-  introTitle: "Give Another Me its own Apple ID",
+  introTitle: "Use a separate Apple ID",
   introBody:
-    "Another Me uses Messages on this Mac. Sign in there with an Apple ID only Another Me uses, since you can't message yourself.",
-  introCost:
-    "This Mac stops receiving your own iMessages. Your iPhone is not affected.",
-  createAppleId: "Create an Apple ID",
+    "Linger needs a separate Apple ID on this Mac to receive messages from your iPhone.",
   continue: "Continue",
   setup: "Setup",
   component: "Install the iMessage component",

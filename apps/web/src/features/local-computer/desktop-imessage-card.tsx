@@ -1,6 +1,5 @@
 import {
   Add01Icon,
-  Alert02Icon,
   ArrowDown01Icon,
   Cancel01Icon,
   Tick02Icon,
@@ -340,25 +339,10 @@ function IMessageIntroDialog({
       size="sm"
       title={t(m.introTitle)}
     >
-      <div className="space-y-3 px-5 pt-1 pb-2">
-        <p className="flex items-start gap-2 text-sm text-app-warning">
-          <Icon className="mt-0.5 shrink-0" icon={Alert02Icon} size={14} />
-          {t(m.introCost)}
-        </p>
-        <a
-          className="inline-block text-sm font-medium text-app-link underline-offset-2 hover:underline"
-          href={APPLE_ID_URL}
-          rel="noreferrer"
-          target="_blank"
-        >
-          {t(m.createAppleId)}
-        </a>
-      </div>
+      {null}
     </ModalDialog>
   );
 }
-
-const APPLE_ID_URL = "https://account.apple.com/account";
 
 /** Dedicated iMessage channel detail view rendered inside Settings › Channels. */
 export function DesktopIMessageDetail({
