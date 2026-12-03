@@ -286,7 +286,13 @@ export class IMessageModule implements Module {
       ctx.log.info("imessage.enabled_changed", { enabled });
     if (JSON.stringify(handles) !== JSON.stringify(current.handles))
       ctx.log.info("imessage.handles_changed", { count: handles.length });
-    if (enabled && !current.enabled) this.#install();
+    if (enabled && !current.enabled) {
+      this.#install();
+      // Checks skipped while off would read as not yet allowed.
+      this.refresh().catch((error: unknown) =>
+        ctx.log.warn("imessage.check_failed", { error: String(error) }),
+      );
+    }
     if (!enabled) this.#endPairing();
     if (!enabled && current.enabled) this.#forget = "all";
     else if (
