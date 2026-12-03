@@ -155,25 +155,29 @@ engine.</sub>
 ## Developer profiling (Windows + CUDA)
 
 On Windows + NVIDIA CUDA hosts, this branch captures a unified Room/Task + daemon +
-host contention + GPU/CPU timeline by default whenever `nsys` is available (no
-environment variable required). Set `LOCALMODELS_PROFILE=0` to disable profiling.
+Windows/NVML hardware + PolyStrata native inference timeline by default with zero
+`nsys` injection (no administrator privileges, no extra VRAM overhead, and safe for
+continuous desktop sessions). Set `LOCALMODELS_PROFILE=0` to disable profiling, or
+set `LOCALMODELS_PROFILE_NSYS=1` to opt into single-shot on-demand `nsys` CUDA
+kernel capture.
 
 Optional overrides in `lev9/.env` (or the host environment):
 
 ```env
 LOCALMODELS_PROFILE=1
+LOCALMODELS_PROFILE_NSYS=0
 LOCALMODELS_PROFILE_EXPORT=html,perfetto,speedscope
-LOCALMODELS_PROFILE_CUDA_GRAPH=node
+LOCALMODELS_PROFILE_CUDA_GRAPH=graph
 LOCALMODELS_PROFILE_SAMPLE_MS=10
 ```
 
 Additional overrides:
 
 - `LOCALMODELS_PROFILE_DIR`: capture directory root (defaults to `<LOCALMODELS_STATE>/profiles`).
-- `LOCALMODELS_PROFILE_NSYS_BIN`: explicit path to `nsys.exe` when not in `PATH` or default Program Files locations.
+- `LOCALMODELS_PROFILE_NSYS_BIN`: explicit path to `nsys.exe` when `LOCALMODELS_PROFILE_NSYS=1` and `nsys` is not in `PATH` or default Program Files locations.
 
 When profiling is active:
 
-1. Starting a Windows local engine (`strata-poly.exe` or `llama-server.exe`) wraps the process under an idle `nsys launch --session-new=...` session (falling back cleanly to unprofiled execution if `nsys` is not found).
-2. During active Room (`meta`), Task (`alter_ego`), Document (`document`), and background `model_invoke` (`bg`) activity, `linger-computer-daemon` refcounts concurrent waves (`0 -> 1` starts `nsys` + the 10 ms process-tree telemetry sampler; `1 -> 0` stops capture and exports asynchronously off the critical path).
-3. Each completed capture writes `.nsys-rep`, `<op>.perfetto.json`, `<op>.speedscope.json`, and an offline interactive `<op>.report.html` showing per-Room/Task/background agent lanes with causality arrows, system CPU/RAM/page-faults/VRAM/PCIe/DRAM counters, CUDA kernels, and CPU stack frames.
+1. In default zero-injection mode (`LOCALMODELS_PROFILE_NSYS=0`), local PolyStrata engines run natively with `STRATA_TRACE_EVENTS=1` (opt-in lightweight in-memory ring buffer exposed at `GET /v1/trace`), while `profiler_telemetry` polls Win32 process-tree counters and `nvml.dll` (GPU SM %, memory bandwidth %, PCIe TX/RX GB/s, clocks, power, temperature, and throttle reasons).
+2. During active Room (`meta`), Task (`alter_ego`), Document (`document`), and background `model_invoke` (`bg`) activity, `linger-computer-daemon` refcounts concurrent waves (`0 -> 1` starts telemetry sampling; `1 -> 0` stops sampling, pulls PolyStrata `/v1/trace`, and exports asynchronously in under 1 second).
+3. Each completed capture writes `<op>.report.html`, `<op>.perfetto.json`, `<op>.speedscope.json`, `app-events.json`, `telemetry.jsonl`, and `engine-trace.json` (plus `.nsys-rep` when `LOCALMODELS_PROFILE_NSYS=1`, with intermediate `.sqlite` automatically cleaned up after export).

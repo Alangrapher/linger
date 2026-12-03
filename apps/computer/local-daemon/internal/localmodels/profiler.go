@@ -21,13 +21,14 @@ const (
 	minProfileSampleMs     = 5
 	maxProfileSampleMs     = 250
 	profilerStartTimeout   = 15 * time.Second
-	profilerStopTimeout    = 360 * time.Second
+	profilerStopTimeout    = 480 * time.Second
 	profilerCloseTimeout   = 15 * time.Second
 )
 
 // ProfileConfig holds developer profiler controls read from the daemon environment.
 type ProfileConfig struct {
 	Enabled        bool
+	NsysEnabled    bool
 	ProfileDir     string
 	ExportFormats  string
 	CUDAGraphTrace string
@@ -37,11 +38,16 @@ type ProfileConfig struct {
 
 // ReadProfileConfig parses LOCALMODELS_PROFILE* environment variables using the
 // provided environment snapshot and falls back to stateDir/profiles when unset.
-// On this dedicated profiling branch, profiling is enabled by default unless
-// explicitly disabled via LOCALMODELS_PROFILE=0|false|no|off.
+// On this dedicated profiling branch, zero-injection profiling (daemon + Win32/NVML
+// + PolyStrata /v1/trace) is enabled by default unless explicitly disabled via
+// LOCALMODELS_PROFILE=0|false|no|off, while nsys injection is opt-in via
+// LOCALMODELS_PROFILE_NSYS=1.
 func ReadProfileConfig(env map[string]string, stateDir string) ProfileConfig {
 	rawEnabled := strings.ToLower(strings.TrimSpace(lookupEnvFold(env, "LOCALMODELS_PROFILE")))
 	enabled := rawEnabled != "0" && rawEnabled != "false" && rawEnabled != "no" && rawEnabled != "off"
+
+	rawNsys := strings.ToLower(strings.TrimSpace(lookupEnvFold(env, "LOCALMODELS_PROFILE_NSYS")))
+	nsysEnabled := rawNsys == "1" || rawNsys == "true" || rawNsys == "yes" || rawNsys == "on"
 
 	profileDir := strings.TrimSpace(lookupEnvFold(env, "LOCALMODELS_PROFILE_DIR"))
 	if profileDir == "" {
@@ -59,7 +65,7 @@ func ReadProfileConfig(env map[string]string, stateDir string) ProfileConfig {
 
 	graphTrace := strings.ToLower(strings.TrimSpace(lookupEnvFold(env, "LOCALMODELS_PROFILE_CUDA_GRAPH")))
 	if graphTrace != "node" && graphTrace != "graph" {
-		graphTrace = "node"
+		graphTrace = "graph"
 	}
 
 	sampleMs := defaultProfileSampleMs
@@ -71,6 +77,7 @@ func ReadProfileConfig(env map[string]string, stateDir string) ProfileConfig {
 
 	return ProfileConfig{
 		Enabled:        enabled,
+		NsysEnabled:    nsysEnabled,
 		ProfileDir:     profileDir,
 		ExportFormats:  exports,
 		CUDAGraphTrace: graphTrace,
@@ -347,12 +354,19 @@ func (p *Profiler) BeginOperation(start OperationProfileStart) {
 	p.mu.Unlock()
 
 	if toStart != nil {
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
-			defer close(toStart.startDone)
+		if p.config.NsysEnabled {
+			// Attach nsys synchronously before returning so CUDA collection attaches on an
+			// idle GPU instead of racing with the first prefill or expert upload kernels.
 			p.startCapture(toStart)
-		}()
+			close(toStart.startDone)
+		} else {
+			p.wg.Add(1)
+			go func() {
+				defer p.wg.Done()
+				defer close(toStart.startDone)
+				p.startCapture(toStart)
+			}()
+		}
 	}
 }
 
