@@ -369,13 +369,6 @@ export function DesktopIMessageDetail({
       (status.enabled && (status.handles.length === 0 || !status.ready)),
   );
   const bodyId = useId();
-  const [adding, setAdding] = useState(defaultAdding);
-  // A new handle ends adding; the QR folds back into the list.
-  const [handleCount, setHandleCount] = useState(status.handles.length);
-  if (handleCount !== status.handles.length) {
-    setHandleCount(status.handles.length);
-    if (status.handles.length > handleCount) setAdding(false);
-  }
   const [introOpen, setIntroOpen] = useState(false);
   const statusMeta = iMessageStatusMeta(status, t);
   const generalError =
@@ -512,59 +505,11 @@ export function DesktopIMessageDetail({
           ) : null}
 
           {status.enabled && status.handles.length > 0 ? (
-            <section aria-label={t(m.handlesLabel)}>
-              <h2 className="mb-1 text-xs font-medium text-muted-foreground">
-                {t(m.handlesLabel)}
-              </h2>
-              <ul className="-mx-1">
-                {status.handles.map((handle) => (
-                  <li
-                    className="flex min-h-10 items-center justify-between gap-3 px-1"
-                    key={handle}
-                  >
-                    <span className="min-w-0 truncate text-sm text-foreground">
-                      {handle}
-                    </span>
-                    <Button
-                      aria-label={t(m.removeHandle, { handle })}
-                      data-voice-risk="never"
-                      disabled={imessage.pending}
-                      onClick={() =>
-                        void imessage.set({
-                          handles: status.handles.filter(
-                            (item) => item !== handle,
-                          ),
-                        })
-                      }
-                      size="compactIcon"
-                      tone="ghost"
-                    >
-                      <Icon icon={Cancel01Icon} size={13} />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              {adding && account ? (
-                <div className="mt-3">
-                  <PairingPanel
-                    account={account}
-                    imessage={imessage}
-                    onAddManually={() => setAddOpen(true)}
-                    pairing={status.pairing}
-                  />
-                </div>
-              ) : (
-                <Button
-                  className="mt-1 -ml-2.5"
-                  onClick={() => (account ? setAdding(true) : setAddOpen(true))}
-                  size="compact"
-                  tone="ghost"
-                >
-                  <Icon icon={Add01Icon} size={13} />
-                  {t(m.addSender)}
-                </Button>
-              )}
-            </section>
+            <IMessageSenders
+              defaultAdding={defaultAdding}
+              imessage={imessage}
+              status={status}
+            />
           ) : null}
         </div>
       </AutoHeight>
@@ -589,6 +534,99 @@ export function DesktopIMessageDetail({
         />
       ) : null}
     </section>
+  );
+}
+
+/**
+ * The handles that can text Another Me, each removable, and Add sender, which
+ * shows a fresh QR for one more device. Shared by Settings › iMessage and an
+ * iMessage Room's settings panel.
+ */
+export function IMessageSenders({
+  defaultAdding = false,
+  imessage,
+  status,
+}: {
+  defaultAdding?: boolean;
+  imessage: DesktopIMessage;
+  status: DesktopIMessageStatus;
+}) {
+  const t = useT();
+  const account = status.iMessageAccount;
+  const [addOpen, setAddOpen] = useState(false);
+  const [adding, setAdding] = useState(defaultAdding);
+  // A new handle ends adding; the QR folds back into the list.
+  const [handleCount, setHandleCount] = useState(status.handles.length);
+  if (handleCount !== status.handles.length) {
+    setHandleCount(status.handles.length);
+    if (status.handles.length > handleCount) setAdding(false);
+  }
+  const handleError =
+    imessage.error === "invalid_handle" || imessage.error === "too_many_handles"
+      ? t(ERROR[imessage.error])
+      : undefined;
+  return (
+    <>
+      <section aria-label={t(m.handlesLabel)}>
+        <h2 className="mb-1 text-xs font-medium text-muted-foreground">
+          {t(m.handlesLabel)}
+        </h2>
+        <ul className="-mx-1">
+          {status.handles.map((handle) => (
+            <li
+              className="flex min-h-10 items-center justify-between gap-3 px-1"
+              key={handle}
+            >
+              <span className="min-w-0 truncate text-sm text-foreground">
+                {handle}
+              </span>
+              <Button
+                aria-label={t(m.removeHandle, { handle })}
+                data-voice-risk="never"
+                disabled={imessage.pending}
+                onClick={() =>
+                  void imessage.set({
+                    handles: status.handles.filter((item) => item !== handle),
+                  })
+                }
+                size="compactIcon"
+                tone="ghost"
+              >
+                <Icon icon={Cancel01Icon} size={13} />
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {adding && account ? (
+          <div className="mt-3">
+            <PairingPanel
+              account={account}
+              imessage={imessage}
+              onAddManually={() => setAddOpen(true)}
+              pairing={status.pairing}
+            />
+          </div>
+        ) : (
+          <Button
+            className="mt-1 -ml-2.5"
+            onClick={() => (account ? setAdding(true) : setAddOpen(true))}
+            size="compact"
+            tone="ghost"
+          >
+            <Icon icon={Add01Icon} size={13} />
+            {t(m.addSender)}
+          </Button>
+        )}
+      </section>
+      {addOpen ? (
+        <IMessageAddHandleDialog
+          error={handleError}
+          handles={status.handles}
+          imessage={imessage}
+          onClose={() => setAddOpen(false)}
+        />
+      ) : null}
+    </>
   );
 }
 
