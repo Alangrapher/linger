@@ -76,7 +76,10 @@ export function iMessageStatusMeta(
   }
   switch (status.bridge) {
     case "running":
-      return { label: t(m.connected), tone: "success" };
+      // A bridge that runs only to receive a pairing code reaches nobody yet.
+      return status.handles.length > 0
+        ? { label: t(m.connected), tone: "success" }
+        : { label: t(m.setupNeeded), tone: "warning" };
     case "starting":
       return { label: t(m.connecting), pending: true, tone: "info" };
     case "stopped":
@@ -346,10 +349,13 @@ function IMessageIntroDialog({
 
 /** Dedicated iMessage channel detail view rendered inside Settings › Channels. */
 export function DesktopIMessageDetail({
+  defaultAdding = false,
   defaultOpen = false,
   imessage,
   status,
 }: {
+  /** Show the QR for one more sender right away, as the sidebar's plus asks. */
+  defaultAdding?: boolean;
   defaultOpen?: boolean;
   imessage: DesktopIMessage;
   status: DesktopIMessageStatus;
@@ -363,6 +369,13 @@ export function DesktopIMessageDetail({
       (status.enabled && (status.handles.length === 0 || !status.ready)),
   );
   const bodyId = useId();
+  const [adding, setAdding] = useState(defaultAdding);
+  // A new handle ends adding; the QR folds back into the list.
+  const [handleCount, setHandleCount] = useState(status.handles.length);
+  if (handleCount !== status.handles.length) {
+    setHandleCount(status.handles.length);
+    if (status.handles.length > handleCount) setAdding(false);
+  }
   const [introOpen, setIntroOpen] = useState(false);
   const statusMeta = iMessageStatusMeta(status, t);
   const generalError =
@@ -531,15 +544,26 @@ export function DesktopIMessageDetail({
                   </li>
                 ))}
               </ul>
-              <Button
-                className="mt-1 -ml-2.5"
-                onClick={() => setAddOpen(true)}
-                size="compact"
-                tone="ghost"
-              >
-                <Icon icon={Add01Icon} size={13} />
-                {t(m.addNumber)}
-              </Button>
+              {adding && account ? (
+                <div className="mt-3">
+                  <PairingPanel
+                    account={account}
+                    imessage={imessage}
+                    onAddManually={() => setAddOpen(true)}
+                    pairing={status.pairing}
+                  />
+                </div>
+              ) : (
+                <Button
+                  className="mt-1 -ml-2.5"
+                  onClick={() => (account ? setAdding(true) : setAddOpen(true))}
+                  size="compact"
+                  tone="ghost"
+                >
+                  <Icon icon={Add01Icon} size={13} />
+                  {t(m.addSender)}
+                </Button>
+              )}
             </section>
           ) : null}
         </div>

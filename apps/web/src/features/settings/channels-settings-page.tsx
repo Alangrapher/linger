@@ -21,6 +21,7 @@ export function ChannelsSettingsPage() {
       {imessage && status ? (
         <div className="mt-6">
           <DesktopIMessageDetail
+            defaultAdding={opened}
             defaultOpen={opened}
             imessage={imessage}
             status={status}
