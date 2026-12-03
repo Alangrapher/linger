@@ -1165,6 +1165,17 @@ export class IMessageChannel {
       !admission.accept && admission.reason === "unknown_sender" && code
         ? pairingSender(message, code)
         : undefined;
+    if (
+      !pairedHandle &&
+      code &&
+      !admission.accept &&
+      admission.reason === "unknown_sender"
+    )
+      // Why a text from an unknown handle did not pair, without its content.
+      log.info("imessage.pairing_not_matched", {
+        rowid: message.id,
+        text: message.text?.trim() ? "without_code" : "empty",
+      });
     if (pairedHandle) {
       const chat = await this.#chatInfo(
         typeof message.chat_id === "number" ? message.chat_id : undefined,

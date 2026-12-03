@@ -3,7 +3,13 @@ import {
   Cancel01Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { FormFeedback } from "@/components/ui/form-feedback";
@@ -252,14 +258,19 @@ function PairingPanel({
 }) {
   const t = useT();
   const [requested, setRequested] = useState(false);
+  // One code per visit, even when Strict Mode runs the effect twice.
+  const asked = useRef(false);
   useEffect(() => {
-    if (pairing || requested) return;
+    if (pairing || asked.current) return;
+    asked.current = true;
     setRequested(true);
     imessage.act("start_pairing");
-  }, [imessage, pairing, requested]);
+  }, [imessage, pairing]);
 
+  // Messages lists every address of the account; any one reaches it.
+  const address = account.split(" · ")[0];
   const link = pairing
-    ? `sms:${account}&body=${encodeURIComponent(
+    ? `sms:${address}&body=${encodeURIComponent(
         t(m.pairingText, { code: pairing.code }),
       )}`
     : undefined;
