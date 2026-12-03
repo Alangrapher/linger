@@ -3964,6 +3964,8 @@ export interface components {
       sender_external_id: string;
       text?: string;
       attachment_upload_ids?: string[];
+      context_message_ids?: components["schemas"]["Id"][];
+      quoted_text?: string;
       adapter_state_patch?: {
         [key: string]: unknown;
       };
@@ -3979,6 +3981,7 @@ export interface components {
         | "decision_rejected"
         | "no_another_me";
       room_id?: string;
+      message_id?: components["schemas"]["Id"];
       reply_hint_code?: string;
       next_prompt?: string;
     };

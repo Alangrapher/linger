@@ -356,6 +356,10 @@ export class ChannelSupervisor {
       ...(attachmentUploadIds.length > 0
         ? { attachment_upload_ids: attachmentUploadIds }
         : {}),
+      ...(msg.contextMessageIds && msg.contextMessageIds.length > 0
+        ? { context_message_ids: [...msg.contextMessageIds] }
+        : {}),
+      ...(msg.quotedText ? { quoted_text: msg.quotedText } : {}),
       ...(msg.adapterStatePatch
         ? { adapter_state_patch: msg.adapterStatePatch }
         : {}),
@@ -363,6 +367,17 @@ export class ChannelSupervisor {
     if (!response) return;
     if (response.room_id) {
       runner.roomId = response.room_id;
+    }
+    if (response.message_id && runner.adapter.recordInboundMessageId) {
+      const patch = runner.adapter.recordInboundMessageId(
+        msg.externalId,
+        response.message_id,
+      );
+      if (patch) {
+        await this.#teamHub.reportStatus(runner.bindingId, {
+          adapter_state_patch: patch,
+        });
+      }
     }
     if (response.kind === "no_another_me") {
       await this.#teamHub.reportStatus(runner.bindingId, {
@@ -372,27 +387,53 @@ export class ChannelSupervisor {
     }
     if (response.kind === "question_step") {
       if (response.next_prompt) {
+        let adapterStatePatch: Record<string, unknown> | undefined;
         for (const chunk of channelText(
           response.next_prompt,
           runner.adapter.capabilities.maxTextChars,
         )) {
-          await this.#sendWithRetry(runner, chunk, runner.outboundSeq);
+          const outcome = await this.#sendWithRetry(
+            runner,
+            chunk,
+            runner.outboundSeq,
+          );
+          if (outcome.ok && outcome.adapterStatePatch) {
+            adapterStatePatch = {
+              ...adapterStatePatch,
+              ...outcome.adapterStatePatch,
+            };
+          }
+        }
+        if (adapterStatePatch) {
+          await this.#teamHub.reportStatus(runner.bindingId, {
+            adapter_state_patch: adapterStatePatch,
+          });
         }
       }
       return;
     }
     if (response.kind === "decision_conflict") {
-      await runner.adapter.sendText({
+      const outcome = await runner.adapter.sendText({
         text: "That prompt was already answered or changed in Linger.",
         roomSeq: runner.outboundSeq,
       });
+      if (outcome.ok && outcome.adapterStatePatch) {
+        await this.#teamHub.reportStatus(runner.bindingId, {
+          adapter_state_patch: outcome.adapterStatePatch,
+        });
+      }
       return;
     }
     if (response.kind === "decision_rejected") {
-      await runner.adapter.sendText({
+      const outcome = await runner.adapter.sendText({
         text: "Please open Linger to complete this prompt.",
         roomSeq: runner.outboundSeq,
       });
+      if (outcome.ok && outcome.adapterStatePatch) {
+        await this.#teamHub.reportStatus(runner.bindingId, {
+          adapter_state_patch: outcome.adapterStatePatch,
+        });
+      }
       return;
     }
     this.#setTypingBestEffort(runner, true);
@@ -545,8 +586,20 @@ export class ChannelSupervisor {
 
     this.#setTypingBestEffort(runner, false);
 
+    let adapterStatePatch: Record<string, unknown> | undefined;
+    const mergeAdapterStatePatch = (
+      patch: Record<string, unknown> | undefined,
+    ): void => {
+      if (patch) adapterStatePatch = { ...adapterStatePatch, ...patch };
+    };
+
     for (const chunk of chunks) {
-      const outcome = await this.#sendWithRetry(runner, chunk, event.room_seq);
+      const outcome = await this.#sendWithRetry(
+        runner,
+        chunk,
+        event.room_seq,
+        event.message_id,
+      );
       if (!outcome.ok) {
         await this.#teamHub.reportStatus(runner.bindingId, {
           ...(outcome.runtimeStatus
@@ -560,30 +613,39 @@ export class ChannelSupervisor {
                 ).toISOString(),
               }
             : {}),
+          ...(adapterStatePatch
+            ? { adapter_state_patch: adapterStatePatch }
+            : {}),
         });
         return false;
       }
+      mergeAdapterStatePatch(outcome.adapterStatePatch);
     }
 
     for (const doc of documents) {
-      const delivered = await this.#deliverDocument(
+      const delivery = await this.#deliverDocument(
         runner,
         doc.document_id,
         doc.filename,
         doc.media_type,
         event.room_seq,
+        event.message_id,
       );
-      if (!delivered) {
-        await this.#sendWithRetry(
+      mergeAdapterStatePatch(delivery.adapterStatePatch);
+      if (!delivery.delivered) {
+        const fallback = await this.#sendWithRetry(
           runner,
           `Open Linger to view document: ${doc.filename}`,
           event.room_seq,
+          event.message_id,
         );
+        if (fallback.ok) mergeAdapterStatePatch(fallback.adapterStatePatch);
       }
     }
 
     await this.#teamHub.reportStatus(runner.bindingId, {
       touch_outbound: true,
+      ...(adapterStatePatch ? { adapter_state_patch: adapterStatePatch } : {}),
     });
     return true;
   }
@@ -594,9 +656,13 @@ export class ChannelSupervisor {
     fallbackName: string,
     fallbackMediaType: string | undefined,
     roomSeq: number,
-  ): Promise<boolean> {
+    teamHubMessageId: string | undefined,
+  ): Promise<{
+    delivered: boolean;
+    adapterStatePatch?: Record<string, unknown>;
+  }> {
     if (!this.#teamHub.downloadDocument || !runner.adapter.sendMedia) {
-      return false;
+      return { delivered: false };
     }
     const downloaded = await this.#teamHub.downloadDocument(
       runner.bindingId,
@@ -608,7 +674,7 @@ export class ChannelSupervisor {
         binding_id: runner.bindingId,
         document_id: documentId,
       });
-      return false;
+      return { delivered: false };
     }
 
     const rawName = downloaded.filename || fallbackName;
@@ -626,6 +692,7 @@ export class ChannelSupervisor {
       ...(mediaType ? { mediaType } : {}),
       bytes: downloaded.bytes,
       roomSeq,
+      ...(teamHubMessageId ? { teamHubMessageId } : {}),
     });
     if (!outcome.ok) {
       this.#logger.log("warn", "channels.outbound_document_send_failed", {
@@ -633,9 +700,14 @@ export class ChannelSupervisor {
         document_id: documentId,
         error_code: outcome.errorCode,
       });
-      return false;
+      return { delivered: false };
     }
-    return true;
+    return {
+      delivered: true,
+      ...(outcome.adapterStatePatch
+        ? { adapterStatePatch: outcome.adapterStatePatch }
+        : {}),
+    };
   }
 
   #setTypingBestEffort(runner: ActiveRunner, active: boolean): void {
@@ -654,14 +726,24 @@ export class ChannelSupervisor {
     }
   }
 
-  async #sendWithRetry(runner: ActiveRunner, text: string, roomSeq: number) {
-    let last = await runner.adapter.sendText({ text, roomSeq });
+  async #sendWithRetry(
+    runner: ActiveRunner,
+    text: string,
+    roomSeq: number,
+    teamHubMessageId?: string,
+  ) {
+    const payload = {
+      text,
+      roomSeq,
+      ...(teamHubMessageId ? { teamHubMessageId } : {}),
+    };
+    let last = await runner.adapter.sendText(payload);
     for (
       let attempt = 1;
       attempt < MAX_SEND_ATTEMPTS && !last.ok && last.retryable;
       attempt += 1
     ) {
-      last = await runner.adapter.sendText({ text, roomSeq });
+      last = await runner.adapter.sendText(payload);
     }
     return last;
   }

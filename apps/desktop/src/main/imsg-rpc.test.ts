@@ -166,7 +166,10 @@ describe("IMsgRpc", () => {
     await subscribed(child);
     child.onRequest = (r) =>
       r.method === "send" && child.reply(r.id, { ok: true, guid: "G1" });
-    expect(await f.rpc.send({ chatId: 7 }, "hi")).toEqual({ ok: true });
+    expect(await f.rpc.send({ chatId: 7 }, "hi")).toEqual({
+      ok: true,
+      guid: "G1",
+    });
     await f.rpc.send({ to: "a@b.co" }, "yo");
     const sends = child.requests.filter((r) => r.method === "send");
     expect(sends.map((r) => r.params)).toEqual([

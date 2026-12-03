@@ -124,6 +124,60 @@ export function channelText(
   return channelChunks(channelPlainText(markdown, options), maxChars);
 }
 
+export interface QuotedRoomMessageCandidate {
+  readonly id: string;
+  readonly rawMessage: string;
+  readonly attachmentFilenames?: readonly string[];
+}
+
+function normalizeForQuoteMatch(text: string): string {
+  const plain = channelPlainText(text, { includeLinkUrls: false });
+  return plain.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Matches quoted IM text against a Room's chronological message window
+ * (oldest to newest), preferring the most recent exact match before falling
+ * back to substring matches for multi-chunk or partial quotes.
+ */
+export function matchQuotedRoomMessage(
+  messages: readonly QuotedRoomMessageCandidate[],
+  quotedText: string | undefined,
+): string | undefined {
+  const needle = quotedText ? normalizeForQuoteMatch(quotedText) : "";
+  if (!needle) return undefined;
+
+  const normalized = messages.map((message) => ({
+    id: message.id,
+    body: normalizeForQuoteMatch(message.rawMessage),
+    attachments: (message.attachmentFilenames ?? [])
+      .map((name) => name.trim())
+      .filter((name) => name.length > 0),
+  }));
+
+  // Pass 1: exact normalized body or attachment filename match (newest first).
+  for (let index = normalized.length - 1; index >= 0; index -= 1) {
+    const candidate = normalized[index]!;
+    if (candidate.body === needle || candidate.attachments.includes(needle)) {
+      return candidate.id;
+    }
+  }
+
+  // Pass 2: substring match for chunked replies, partial quotes, or previews.
+  for (let index = normalized.length - 1; index >= 0; index -= 1) {
+    const candidate = normalized[index]!;
+    if (!candidate.body) continue;
+    if (
+      candidate.body.includes(needle) ||
+      (candidate.body.length >= 4 && needle.includes(candidate.body))
+    ) {
+      return candidate.id;
+    }
+  }
+
+  return undefined;
+}
+
 /** Parses 1-based numbered replies ("2" for radio, "1,3" for checkbox). */
 export function parseNumberedAnswer(
   text: string,

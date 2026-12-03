@@ -26,6 +26,10 @@ export interface IMsgMessage {
   readonly destination_caller_id?: string;
   readonly chat_id?: number;
   readonly chat_identifier?: string;
+  readonly reply_to_guid?: string;
+  readonly thread_originator_guid?: string;
+  readonly reply_to_text?: string;
+  readonly reply_to_sender?: string;
   readonly text?: string;
   readonly attachments?: readonly IMsgAttachment[];
 }
@@ -46,7 +50,7 @@ export interface IMsgSendOptions {
 }
 
 export type IMsgSendResult =
-  | { readonly ok: true }
+  | { readonly ok: true; readonly guid?: string }
   | {
       readonly ok: false;
       // The message was certainly not sent, so sending again cannot double it.
@@ -207,8 +211,16 @@ export class IMsgRpc implements IMessageTransport {
         : { to: target.to, text, service: "imessage" };
     if (file) params.file = file;
     try {
-      await this.#request("send", params);
-      return { ok: true };
+      const response = (await this.#request("send", params)) as
+        | { guid?: unknown; message_guid?: unknown }
+        | undefined;
+      const rawGuid =
+        typeof response?.guid === "string"
+          ? response.guid.trim()
+          : typeof response?.message_guid === "string"
+            ? response.message_guid.trim()
+            : "";
+      return { ok: true, ...(rawGuid ? { guid: rawGuid } : {}) };
     } catch (error) {
       if (!(error instanceof RpcError)) return { ok: false, retrySafe: false };
       if (error.code === NOT_RUNNING)

@@ -210,11 +210,15 @@ func (f *fakeStore) GetAnotherMeChat(_ context.Context, _ store.GetAnotherMeChat
 }
 
 type fakeCollab struct {
-	channelRoom string
-	roomIDs     []string
-	messages    []string
-	keys        []string
-	latest      int64
+	channelRoom   string
+	roomIDs       []string
+	messages      []string
+	contextIDs    [][]string
+	keys          []string
+	latest        int64
+	history       []httpapi.Message
+	nextMessageID string
+	rejectContext bool
 }
 
 func (f *fakeCollab) OpenAnotherMeChannel(_ context.Context, _, _ string, channel httpapi.RoomChannel) (collaboration.DirectRoom, error) {
@@ -226,12 +230,28 @@ func (f *fakeCollab) OpenAnotherMeChannel(_ context.Context, _, _ string, channe
 }
 
 func (f *fakeCollab) CreateMessage(_ context.Context, _, roomID string, req httpapi.MessageCreateRequest, _ collaboration.MessageContent, key string) (idempotency.Result, error) {
+	if f.rejectContext && req.ContextMessageIds != nil && len(*req.ContextMessageIds) > 0 {
+		return idempotency.Result{}, collaboration.ErrInvalidMessageContext
+	}
 	f.roomIDs = append(f.roomIDs, roomID)
 	if req.RawMessage != "" {
 		f.messages = append(f.messages, req.RawMessage)
 	}
+	if req.ContextMessageIds != nil {
+		f.contextIDs = append(f.contextIDs, append([]string(nil), (*req.ContextMessageIds)...))
+	} else {
+		f.contextIDs = append(f.contextIDs, nil)
+	}
 	f.keys = append(f.keys, key)
-	return idempotency.Result{Status: 201}, nil
+	id := f.nextMessageID
+	if id == "" {
+		id = "message_created_1"
+	}
+	return idempotency.Result{Status: 201, Body: []byte(`{"id":"` + id + `"}`)}, nil
+}
+
+func (f *fakeCollab) ListMessages(_ context.Context, _, _ string, _ collaboration.Page, _ collaboration.MessageReadStages) (httpapi.MessagePage, error) {
+	return httpapi.MessagePage{Items: f.history}, nil
 }
 
 func (f *fakeCollab) ListRoomEvents(_ context.Context, _, _ string, _ int64, _ int32) (collaboration.RoomEventPage, error) {
@@ -509,5 +529,77 @@ func TestWakeAllRoomsDeduplicatesAndFallsBackToOutboundRoom(t *testing.T) {
 
 	if len(fn.wakes) != 1 || fn.wakes[0] != "room_a" {
 		t.Fatalf("expected single wake for room_a, got %v", fn.wakes)
+	}
+}
+
+func TestIngestInboundResolvesContextMessageIDs(t *testing.T) {
+	fs := newFakeStore()
+	fs.bindings["imc_1"] = store.ImChannelBinding{
+		ID: "imc_1", TenantID: "ten_1", AccountID: "acc_1",
+		HumanActorID: "act_1", Provider: "wechat", Enabled: true,
+	}
+	fc := &fakeCollab{
+		nextMessageID: "message_inbound_99",
+		history: []httpapi.Message{
+			{Id: "message_old", RawMessage: "Here is **your** weekly plan:\n1. Ship quote UI\n2. Test mobile"},
+			{Id: "message_file", RawMessage: "", Attachments: []httpapi.MessageAttachment{{Filename: "q4-plan.pdf"}}},
+		},
+	}
+	svc := New(fs, fc, &fakeDecisions{}, testSecretBox(t), &fakeNode{}, nil)
+
+	// Explicit context_message_ids pass straight through and return the created message_id.
+	res1, err := svc.IngestInbound(context.Background(), "imc_1", InboundInput{
+		ExternalID:        "wx_1",
+		SenderExternalID:  "u@im.wechat",
+		Text:              "Which sources fed this?",
+		ContextMessageIDs: []string{"message_old"},
+	})
+	if err != nil {
+		t.Fatalf("IngestInbound explicit context: %v", err)
+	}
+	if res1.MessageID != "message_inbound_99" {
+		t.Fatalf("expected MessageID message_inbound_99, got %q", res1.MessageID)
+	}
+	if len(fc.contextIDs) != 1 || len(fc.contextIDs[0]) != 1 || fc.contextIDs[0][0] != "message_old" {
+		t.Fatalf("expected context_message_ids [message_old], got %v", fc.contextIDs)
+	}
+
+	// Fallback quoted_text matches partial text and attachment filename against Room history.
+	if _, err := svc.IngestInbound(context.Background(), "imc_1", InboundInput{
+		ExternalID:       "wx_2",
+		SenderExternalID: "u@im.wechat",
+		Text:             "Expand item 1",
+		QuotedText:       "1. Ship quote UI",
+	}); err != nil {
+		t.Fatalf("IngestInbound partial quote: %v", err)
+	}
+	if len(fc.contextIDs[1]) != 1 || fc.contextIDs[1][0] != "message_old" {
+		t.Fatalf("expected partial quote to match message_old, got %v", fc.contextIDs[1])
+	}
+
+	if _, err := svc.IngestInbound(context.Background(), "imc_1", InboundInput{
+		ExternalID:       "wx_3",
+		SenderExternalID: "u@im.wechat",
+		Text:             "Summarize this",
+		QuotedText:       "q4-plan.pdf",
+	}); err != nil {
+		t.Fatalf("IngestInbound attachment quote: %v", err)
+	}
+	if len(fc.contextIDs[2]) != 1 || fc.contextIDs[2][0] != "message_file" {
+		t.Fatalf("expected attachment quote to match message_file, got %v", fc.contextIDs[2])
+	}
+
+	// Stale context reference falls back cleanly without dropping the inbound message.
+	fc.rejectContext = true
+	if _, err := svc.IngestInbound(context.Background(), "imc_1", InboundInput{
+		ExternalID:        "wx_4",
+		SenderExternalID:  "u@im.wechat",
+		Text:              "Still deliver this",
+		ContextMessageIDs: []string{"message_missing"},
+	}); err != nil {
+		t.Fatalf("expected stale context to fall back cleanly, got %v", err)
+	}
+	if fc.messages[len(fc.messages)-1] != "Still deliver this" || fc.contextIDs[3] != nil {
+		t.Fatalf("expected clean fallback delivery without context, msgs=%v ctx=%v", fc.messages, fc.contextIDs[3])
 	}
 }

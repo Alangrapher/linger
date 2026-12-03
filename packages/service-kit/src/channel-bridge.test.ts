@@ -12,6 +12,7 @@ import {
   isCardPlaceholderMessage,
   isReachableExternalUrl,
   maskExternalId,
+  matchQuotedRoomMessage,
   parseNumberedAnswer,
 } from "./channel-bridge.js";
 
@@ -266,5 +267,40 @@ describe("multi-question, Other, and approval cards", () => {
         title: "Trip Deck",
       }),
     ).toBe(false);
+  });
+});
+
+describe("matchQuotedRoomMessage", () => {
+  it("matches exact text newest-first, ignoring Markdown and whitespace differences", () => {
+    const messages = [
+      { id: "m1", rawMessage: "Weather: **Cloudy**, bring an umbrella." },
+      { id: "m2", rawMessage: "Earlier reply" },
+      { id: "m3", rawMessage: "Weather: Cloudy, bring an umbrella." },
+    ];
+    expect(
+      matchQuotedRoomMessage(messages, "Weather: Cloudy,   bring an umbrella."),
+    ).toBe("m3");
+  });
+
+  it("matches attachment filenames and multi-chunk or partial substrings", () => {
+    const messages = [
+      {
+        id: "m1",
+        rawMessage: "Top priorities:\n1. Ship quote support\n2. Prepare deck",
+      },
+      {
+        id: "m2",
+        rawMessage: "",
+        attachmentFilenames: ["q4-plan.pdf"],
+      },
+    ];
+    expect(matchQuotedRoomMessage(messages, "1. Ship quote support")).toBe(
+      "m1",
+    );
+    expect(matchQuotedRoomMessage(messages, "q4-plan.pdf")).toBe("m2");
+    expect(matchQuotedRoomMessage(messages, "completely unrelated")).toBe(
+      undefined,
+    );
+    expect(matchQuotedRoomMessage(messages, "   ")).toBeUndefined();
   });
 });

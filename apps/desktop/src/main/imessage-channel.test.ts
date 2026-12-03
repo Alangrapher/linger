@@ -117,6 +117,87 @@ describe("admitInbound", () => {
     });
   });
 
+  it("extracts inline reply metadata without altering the reply text", () => {
+    expect(
+      admitInbound(
+        row(2, {
+          thread_originator_guid: "G-1",
+          reply_to_guid: "G-1",
+          reply_to_text: "Q4 revenue summary\nLine two",
+          reply_to_sender: "bot@icloud.com",
+          text: "Where did this come from?",
+        }),
+        handles,
+      ),
+    ).toEqual({
+      accept: true,
+      text: "Where did this come from?",
+      attachments: [],
+      chatId: 7,
+      replyToGuid: "G-1",
+      replyToText: "Q4 revenue summary\nLine two",
+    });
+
+    expect(
+      admitInbound(
+        row(3, {
+          reply_to_guid: "G-1",
+          reply_to_text: "Earlier message",
+          text: " ",
+          attachments: [
+            {
+              original_path: "/tmp/chart.png",
+              transfer_name: "chart.png",
+              mime_type: "image/png",
+            },
+          ],
+        }),
+        handles,
+      ),
+    ).toEqual({
+      accept: true,
+      text: "",
+      attachments: [
+        {
+          path: "/tmp/chart.png",
+          filename: "chart.png",
+          mediaType: "image/png",
+        },
+      ],
+      chatId: 7,
+      replyToGuid: "G-1",
+      replyToText: "Earlier message",
+    });
+
+    // Empty rows with only reply_to_text are still rejected.
+    expect(
+      admitInbound(
+        row(4, {
+          thread_originator_guid: "G-1",
+          reply_to_text: "Original",
+          text: "   ",
+        }),
+        handles,
+      ),
+    ).toEqual({ accept: false, reason: "empty" });
+
+    // Without a reply GUID, reply_to_text is ignored.
+    expect(
+      admitInbound(
+        row(5, {
+          reply_to_text: "Stray text",
+          text: "Plain message",
+        }),
+        handles,
+      ),
+    ).toEqual({
+      accept: true,
+      text: "Plain message",
+      attachments: [],
+      chatId: 7,
+    });
+  });
+
   it("accepts an attachment without text", () => {
     expect(
       admitInbound(
@@ -1301,6 +1382,127 @@ describe("IMessageChannel review fixes", () => {
         attachmentUploadIds: ["up.1"],
       },
     );
+    await channel.stop();
+  });
+
+  it("attaches native context_message_ids for inline replies via GUID cache or Room history match", async () => {
+    const f = setup();
+    let rejectNextContext = false;
+    const postMessage = vi.fn(
+      async (
+        _roomId: string,
+        _key: string,
+        _text: string,
+        options?: { readonly contextMessageIds?: readonly string[] },
+      ) => {
+        if (rejectNextContext && options?.contextMessageIds?.length) {
+          rejectNextContext = false;
+          return {
+            ok: false as const,
+            status: 400,
+            code: "INVALID_MESSAGE_CONTEXT",
+          };
+        }
+        return ok({ messageId: "msg_posted_new" });
+      },
+    );
+    const listMessages = vi.fn(async () =>
+      ok([
+        {
+          id: "msg_weather_1",
+          raw_message: "Tomorrow is cloudy, bring an umbrella.",
+          attachments: [],
+        } as never,
+      ]),
+    );
+    const channel = new IMessageChannel({
+      transport: f.transport,
+      teamhub: { ...f.teamhub, postMessage, listMessages },
+      store: {
+        get: () => f.state(),
+        update: (p) => Object.assign(f.state(), p),
+      },
+      handles: [ME],
+      chatUrl: (id) => `https://linger.test/t/t1/rooms/${id}/chat`,
+      log: silentLog,
+      t: translator("en"),
+      onState: (s) => f.states.push(s),
+      serverUrl: () => "https://linger.test",
+      wait: async () => {},
+    });
+    channel.start();
+    await vi.waitFor(() => expect(f.states).toContain("running"));
+
+    // 1. Outbound reply echoed as from_me records guid -> TeamHub message ID.
+    f.stream().push(
+      message(11, {
+        id: "msg_agent_11",
+        raw_message: "Here is your reply.",
+      }),
+    );
+    await vi.waitFor(() => expect(f.state().roomSeq).toBe(11));
+    f.inbound(
+      row(2, {
+        guid: "G-out-11",
+        is_from_me: true,
+        text: "Here is your reply.",
+      }),
+    );
+    await vi.waitFor(() => expect(f.state().rowid).toBe(2));
+
+    // Inline reply referencing that GUID resolves directly from cache without calling listMessages.
+    f.inbound(
+      row(3, {
+        guid: "G-in-3",
+        thread_originator_guid: "G-out-11",
+        reply_to_text: "Here is your reply.",
+        text: "Can you expand on that?",
+      }),
+    );
+    await vi.waitFor(() => expect(f.state().rowid).toBe(3));
+    expect(postMessage).toHaveBeenLastCalledWith(
+      ROOM,
+      "imessage:G-in-3",
+      "Can you expand on that?",
+      { contextMessageIds: ["msg_agent_11"] },
+    );
+    expect(listMessages).not.toHaveBeenCalled();
+
+    // 2. Inline reply referencing an older uncached GUID falls back to matching Room history.
+    f.inbound(
+      row(4, {
+        guid: "G-in-4",
+        thread_originator_guid: "G-older-weather",
+        reply_to_text: "Tomorrow is cloudy, bring an umbrella.",
+        text: "Which city is that for?",
+      }),
+    );
+    await vi.waitFor(() => expect(f.state().rowid).toBe(4));
+    expect(listMessages).toHaveBeenCalledWith(ROOM, 50);
+    expect(postMessage).toHaveBeenLastCalledWith(
+      ROOM,
+      "imessage:G-in-4",
+      "Which city is that for?",
+      { contextMessageIds: ["msg_weather_1"] },
+    );
+
+    // 3. A 400 INVALID_MESSAGE_CONTEXT falls back cleanly without dropping the reply.
+    rejectNextContext = true;
+    f.inbound(
+      row(5, {
+        guid: "G-in-5",
+        thread_originator_guid: "G-out-11",
+        reply_to_text: "Here is your reply.",
+        text: "Still deliver me",
+      }),
+    );
+    await vi.waitFor(() => expect(f.state().rowid).toBe(5));
+    expect(postMessage).toHaveBeenLastCalledWith(
+      ROOM,
+      "imessage:G-in-5",
+      "Still deliver me",
+    );
+
     await channel.stop();
   });
 });
