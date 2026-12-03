@@ -346,9 +346,11 @@ function IMessageIntroDialog({
 
 /** Dedicated iMessage channel detail view rendered inside Settings › Channels. */
 export function DesktopIMessageDetail({
+  defaultOpen = false,
   imessage,
   status,
 }: {
+  defaultOpen?: boolean;
   imessage: DesktopIMessage;
   status: DesktopIMessageStatus;
 }) {
@@ -356,7 +358,9 @@ export function DesktopIMessageDetail({
   const [addOpen, setAddOpen] = useState(false);
   // Unfinished setup or pairing starts open, so the next step is in view.
   const [open, setOpen] = useState(
-    () => status.enabled && (status.handles.length === 0 || !status.ready),
+    () =>
+      defaultOpen ||
+      (status.enabled && (status.handles.length === 0 || !status.ready)),
   );
   const bodyId = useId();
   const [introOpen, setIntroOpen] = useState(false);
