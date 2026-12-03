@@ -165,7 +165,7 @@ describe("DesktopIMessageCard", () => {
     });
     expect(removeBtn).toHaveAttribute("data-voice-risk", "never");
 
-    fireEvent.click(screen.getByRole("button", { name: "Add number" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add sender" }));
     fireEvent.change(
       screen.getByRole("textbox", { name: "Phone number or email" }),
       { target: { value: "12345" } },
@@ -180,6 +180,67 @@ describe("DesktopIMessageCard", () => {
 
     fireEvent.click(removeBtn);
     expect(api.set).toHaveBeenCalledWith({ handles: ["other@example.com"] });
+  });
+
+  it("adds another sender with a fresh QR code", async () => {
+    const connected = {
+      enabled: true,
+      handles: ["+14155550100"],
+      runtime: "ready" as const,
+      fullDisk: "granted" as const,
+      messagesAutomation: "granted" as const,
+      iMessageSignedIn: "yes" as const,
+      iMessageAccount: "anotherme@icloud.com",
+      ready: true,
+      bridge: "running" as const,
+    };
+    const { api, push } = install(connected);
+    render(<DesktopIMessageCard />);
+    fireEvent.click(
+      (await screen.findAllByRole("button", { expanded: false }))[0]!,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add sender" }));
+    await vi.waitFor(() =>
+      expect(api.act).toHaveBeenCalledWith("start_pairing"),
+    );
+    act(() =>
+      push({
+        ...STATUS,
+        ...connected,
+        pairing: { code: "4821", expiresAt: "2026-12-02T10:00:00Z" },
+      }),
+    );
+    expect(
+      screen.getByRole("img", { name: "QR code to message Another Me" }),
+    ).toBeVisible();
+
+    act(() =>
+      push({
+        ...STATUS,
+        ...connected,
+        handles: ["+14155550100", "me@icloud.com"],
+      }),
+    );
+    expect(screen.getByText("me@icloud.com")).toBeVisible();
+    expect(
+      screen.queryByRole("img", { name: "QR code to message Another Me" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Add sender" })).toBeVisible();
+  });
+
+  it("is not connected while the bridge only waits for a pairing code", async () => {
+    install({
+      enabled: true,
+      runtime: "ready",
+      fullDisk: "granted",
+      messagesAutomation: "granted",
+      iMessageSignedIn: "yes",
+      iMessageAccount: "anotherme@icloud.com",
+      bridge: "running",
+    });
+    render(<DesktopIMessageCard />);
+    expect(await screen.findByText("Setup needed")).toBeVisible();
+    expect(screen.queryByText("Connected")).toBeNull();
   });
 
   it("says whether the bridge is connected", async () => {
@@ -208,6 +269,7 @@ describe("DesktopIMessageCard", () => {
         fullDisk: "granted",
         messagesAutomation: "granted",
         iMessageSignedIn: "yes",
+        handles: ["me@icloud.com"],
         iMessageAccount: "bot@icloud.com",
         ready: true,
         bridge: "running",

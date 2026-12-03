@@ -32,7 +32,7 @@ export const desktopIMessageMessages = defineMessages("desktopIMessage", {
   allow: "Allow",
   signInAgentAccount: "Sign in to Messages with Another Me's Apple ID",
   pairingTitle: "Scan with your iPhone and tap Send",
-  pairingText: "Hi Another Me {code}",
+  pairingText: "Hey Linger! {code}",
   qrAlt: "QR code to message Another Me",
   refreshCode: "Refresh",
   addManually: "Add a number instead",
@@ -42,6 +42,7 @@ export const desktopIMessageMessages = defineMessages("desktopIMessage", {
   handlesHint:
     "Another Me only reads messages from these numbers or Apple IDs.",
   addNumber: "Add number",
+  addSender: "Add sender",
   removeHandle: "Remove {handle}",
   handleInput: "Phone number or email",
   handlePlaceholder: "+1 415 555 0100 or name@icloud.com",
