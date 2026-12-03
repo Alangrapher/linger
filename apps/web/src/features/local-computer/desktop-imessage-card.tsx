@@ -609,6 +609,7 @@ export function IMessageSenders({
         ) : (
           <Button
             className="mt-1 -ml-2.5"
+            data-voice-risk="never"
             onClick={() => (account ? setAdding(true) : setAddOpen(true))}
             size="compact"
             tone="ghost"
