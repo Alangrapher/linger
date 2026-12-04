@@ -142,6 +142,9 @@ type Daemon struct {
 	// byokEndpoint holds whether the current Agent Service declared
 	// serviceFeatureByokEndpoint in its welcome.
 	byokEndpoint atomic.Bool
+	// byokTestLatency holds whether the current Agent Service declared
+	// serviceFeatureByokTestLatency in its welcome.
+	byokTestLatency atomic.Bool
 	// directPiModelSource holds whether the current Agent Service declared
 	// serviceFeatureDirectPiModelSource in its welcome.
 	directPiModelSource atomic.Bool
@@ -160,6 +163,12 @@ type Daemon struct {
 	// localModelsStorage holds whether the current Agent Service declared
 	// serviceFeatureLocalModelsStorage in its welcome.
 	localModelsStorage atomic.Bool
+	// localModelsLifecycle holds whether the current Agent Service declared
+	// serviceFeatureLocalModelsLifecycle in its welcome.
+	localModelsLifecycle atomic.Bool
+	// modelRespondedTTFTSplit holds whether the current Agent Service declared
+	// serviceFeatureModelRespondedTTFTSplit in its welcome.
+	modelRespondedTTFTSplit atomic.Bool
 	// localModelsAdmissionV2 holds whether the current Agent Service declared
 	// serviceFeatureLocalModelsAdmissionV2 in its welcome.
 	localModelsAdmissionV2 atomic.Bool
