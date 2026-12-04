@@ -2,6 +2,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import type { components } from "@linger/wire-contracts/teamhub-internal/types";
 
+import { readBoundedBytes } from "./bounded-body.js";
+
 export type InternalIMChannelBinding =
   components["schemas"]["InternalIMChannelBinding"];
 export type InternalIMChannelStatusReport =
@@ -81,19 +83,6 @@ function parseDispositionFilename(header: string | null): string | undefined {
   }
   const plain = /filename\s*=\s*(?:"([^"]+)"|([^;\r\n]+))/i.exec(header);
   return (plain?.[1] ?? plain?.[2])?.trim() || undefined;
-}
-
-async function readBoundedBytes(
-  res: Response,
-  maxBytes: number,
-): Promise<Uint8Array | undefined> {
-  const lengthHeader = Number(res.headers.get("content-length"));
-  if (Number.isFinite(lengthHeader) && lengthHeader > maxBytes) {
-    await res.body?.cancel();
-    return undefined;
-  }
-  const buf = new Uint8Array(await res.arrayBuffer());
-  return buf.byteLength <= maxBytes ? buf : undefined;
 }
 
 /** Calls TeamHub's teamhub-internal IM channel routes using the shared internal bearer token. */

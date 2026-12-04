@@ -7,6 +7,8 @@ import {
 } from "node:crypto";
 
 import { sleep } from "@linger/service-kit";
+
+import { readBoundedBytes } from "../bounded-body.js";
 import type { JsonLogger } from "@linger/service-kit/node";
 
 import type {
@@ -46,6 +48,32 @@ const CONFLICT_BACKOFF_MS = 60_000;
 const MAX_INBOUND_MEDIA_ITEMS = 5;
 const MAX_INBOUND_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_QUOTE_CACHE_ENTRIES = 60;
+
+// Domains WeChat iLink and its CDN serve from. Every URL a WeChat response
+// supplies (login redirects, the stored base URL, upload and media URLs) must
+// be HTTPS on one of them, so a crafted response cannot point this server at
+// another host, such as one on its private network.
+const WECHAT_HOST_SUFFIXES = ["qq.com", "qpic.cn", "wechat.com"] as const;
+
+/** The URL when it is HTTPS on a WeChat domain with no port or credentials. */
+export function wechatRemoteUrl(raw: string | undefined): string | undefined {
+  const value = raw?.trim();
+  if (!value) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" || url.port || url.username || url.password)
+    return undefined;
+  const host = url.hostname.toLowerCase();
+  return WECHAT_HOST_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+  )
+    ? value
+    : undefined;
+}
 const MAX_QUOTE_CACHE_TEXT_CHARS = 3800;
 
 const MESSAGE_TYPE_USER = 1;
@@ -724,9 +752,11 @@ export class WeChatPairingManager implements ChannelPairingProvider {
           qrCodeUrl: session.qrCodeUrl,
         };
       case "scaned_but_redirect":
-        if (resp.redirect_host) {
-          session.currentBaseUrl = `https://${resp.redirect_host}`;
-        }
+        // A redirect to a host outside WeChat is ignored.
+        session.currentBaseUrl =
+          wechatRemoteUrl(
+            resp.redirect_host ? `https://${resp.redirect_host}` : undefined,
+          ) ?? session.currentBaseUrl;
         return {
           pairingId: session.pairingId,
           provider: "wechat",
@@ -780,7 +810,7 @@ export class WeChatPairingManager implements ChannelPairingProvider {
           status: "confirmed",
           credentials: {
             bot_token: resp.bot_token,
-            base_url: resp.baseurl || session.currentBaseUrl,
+            base_url: wechatRemoteUrl(resp.baseurl) ?? session.currentBaseUrl,
           },
           config: {
             bot_id: resp.ilink_bot_id,
@@ -840,7 +870,9 @@ export class WeChatClawBotAdapter implements ChannelAdapter {
   constructor(options: WeChatAdapterOptions) {
     this.#bindingId = options.bindingId;
     this.#botToken = options.botToken;
-    this.#baseUrl = options.baseUrl || WECHAT_ILINK_DEFAULT_BASE_URL;
+    // A stored base URL came from WeChat at pairing; it is checked again here.
+    this.#baseUrl =
+      wechatRemoteUrl(options.baseUrl) ?? WECHAT_ILINK_DEFAULT_BASE_URL;
     this.#remoteUserId = options.remoteUserId;
     this.#logger = options.logger;
     this.#fetchImpl = options.fetchImpl ?? fetch;
@@ -1234,7 +1266,7 @@ export class WeChatClawBotAdapter implements ChannelAdapter {
         };
       }
       const cdnUrl =
-        uploadResp.upload_full_url?.trim() ||
+        wechatRemoteUrl(uploadResp.upload_full_url) ||
         (uploadResp.upload_param
           ? `${WECHAT_CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(uploadResp.upload_param)}&filekey=${encodeURIComponent(filekey)}`
           : undefined);
@@ -1489,10 +1521,10 @@ export class WeChatClawBotAdapter implements ChannelAdapter {
     }
 
     const downloadUrl =
-      media?.full_url?.trim() ||
+      wechatRemoteUrl(media?.full_url) ||
       (media?.encrypt_query_param
         ? `${WECHAT_CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}`
-        : directUrl?.trim());
+        : wechatRemoteUrl(directUrl));
     if (!downloadUrl) return undefined;
 
     try {
@@ -1500,22 +1532,12 @@ export class WeChatClawBotAdapter implements ChannelAdapter {
         method: "GET",
         signal: AbortSignal.timeout(DEFAULT_CDN_TIMEOUT_MS),
       });
-      if (!res.ok) return undefined;
-      const lengthHeader = Number(res.headers.get("content-length"));
-      if (
-        Number.isFinite(lengthHeader) &&
-        lengthHeader > MAX_INBOUND_MEDIA_BYTES
-      ) {
+      if (!res.ok) {
         await res.body?.cancel();
         return undefined;
       }
-      const rawBytes = new Uint8Array(await res.arrayBuffer());
-      if (
-        rawBytes.byteLength === 0 ||
-        rawBytes.byteLength > MAX_INBOUND_MEDIA_BYTES
-      ) {
-        return undefined;
-      }
+      const rawBytes = await readBoundedBytes(res, MAX_INBOUND_MEDIA_BYTES);
+      if (!rawBytes || rawBytes.byteLength === 0) return undefined;
       const aesKey = parseWeChatAesKey(media?.aes_key, hexKey);
       const plain = aesKey
         ? new Uint8Array(decryptAesEcb(rawBytes, aesKey))

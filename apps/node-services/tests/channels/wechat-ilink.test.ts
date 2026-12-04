@@ -10,6 +10,7 @@ import {
   resolveWeChatPartialQuote,
   WeChatClawBotAdapter,
   WeChatPairingManager,
+  wechatRemoteUrl,
 } from "../../src/channels/providers/wechat-ilink.js";
 
 function silentLogger() {
@@ -265,6 +266,79 @@ describe("WeChatPairingManager", () => {
   });
 });
 
+describe("wechatRemoteUrl", () => {
+  it.each([
+    "https://ilinkai.weixin.qq.com",
+    "https://idc2.ilinkai.weixin.qq.com",
+    "https://novac2c.cdn.weixin.qq.com/c2c/upload?x=1",
+    "https://mmbiz.qpic.cn/image.jpg",
+  ])("accepts %s", (url) => {
+    expect(wechatRemoteUrl(url)).toBe(url);
+  });
+
+  it.each([
+    "http://ilinkai.weixin.qq.com",
+    "https://169.254.169.254/latest/meta-data",
+    "https://localhost/admin",
+    "https://evil.example/upload",
+    "https://qq.com.evil.example/",
+    "https://evilqq.com/",
+    "https://ilinkai.weixin.qq.com:8443/",
+    "https://user:pass@ilinkai.weixin.qq.com/",
+    "not a url",
+    "",
+    undefined,
+  ])("rejects %s", (url) => {
+    expect(wechatRemoteUrl(url)).toBeUndefined();
+  });
+});
+
+describe("WeChatPairingManager redirects", () => {
+  it("ignores a redirect host and base URL outside WeChat", async () => {
+    const calls: string[] = [];
+    const responses = [
+      new Response(
+        JSON.stringify({ qrcode: "qr_token_2", qrcode_img_content: "qr" }),
+        { status: 200 },
+      ),
+      new Response(
+        JSON.stringify({
+          status: "scaned_but_redirect",
+          redirect_host: "10.0.0.5",
+        }),
+        { status: 200 },
+      ),
+      new Response(
+        JSON.stringify({
+          status: "confirmed",
+          bot_token: "bot_tok",
+          ilink_bot_id: "bot_2@im.bot",
+          baseurl: "https://evil.example",
+        }),
+        { status: 200 },
+      ),
+    ];
+    const fetchMock: typeof fetch = vi.fn(async (input) => {
+      calls.push(String(input));
+      return responses.shift()!;
+    });
+    const mgr = new WeChatPairingManager({
+      fetchImpl: fetchMock,
+      logger: silentLogger(),
+    });
+    const started = await mgr.startPairing([]);
+    await mgr.pollPairing(started.pairingId);
+    const confirmed = await mgr.pollPairing(started.pairingId);
+
+    expect(calls[2]).toContain("https://ilinkai.weixin.qq.com/");
+    expect(calls.join(" ")).not.toContain("10.0.0.5");
+    expect(confirmed?.credentials).toEqual({
+      bot_token: "bot_tok",
+      base_url: "https://ilinkai.weixin.qq.com",
+    });
+  });
+});
+
 describe("WeChatClawBotAdapter", () => {
   it("delivers inbound voice transcript, sends reply with context_token, and honors -14 cooldown", async () => {
     const controller = new AbortController();
@@ -411,12 +485,13 @@ describe("WeChatClawBotAdapter", () => {
         return new Response(
           JSON.stringify({
             ret: 0,
-            upload_full_url: "https://cdn.example/upload/slot1",
+            upload_full_url:
+              "https://novac2c.cdn.weixin.qq.com/c2c/upload/slot1",
           }),
           { status: 200 },
         );
       }
-      if (url === "https://cdn.example/upload/slot1") {
+      if (url === "https://novac2c.cdn.weixin.qq.com/c2c/upload/slot1") {
         uploadedCiphertext = Buffer.from(init?.body as Uint8Array);
         return new Response(null, {
           status: 200,
@@ -576,7 +651,7 @@ describe("WeChatClawBotAdapter", () => {
             `{"ret":0,"get_updates_buf":"buf_q1","msgs":[` +
               `{"message_id":9007199254740995002,"from_user_id":"user_1@im.wechat","message_type":1,"item_list":[{"type":1,"text_item":{"text":"Which sources fed this?"},"ref_msg":{"svr_id":9007199254740995001}}]},` +
               `{"message_id":9007199254740995003,"from_user_id":"user_1@im.wechat","message_type":1,"item_list":[{"type":1,"text_item":{"text":"Start with this one"},"ref_msg":{"svr_id":9007199254740995001,"partial_text":{"start":"1.","startindex":0,"end":"support","endindex":0,"quotemd5":"${partialMd5}"}}}]},` +
-              `{"message_id":9007199254740995004,"from_user_id":"user_1@im.wechat","message_type":1,"item_list":[{"type":1,"text_item":{"text":"Describe this screenshot"},"ref_msg":{"title":"Chart","message_item":{"type":2,"image_item":{"media":{"full_url":"https://cdn.example/ref-img","aes_key":"${refKey.toString("base64")}"}}}}}]}` +
+              `{"message_id":9007199254740995004,"from_user_id":"user_1@im.wechat","message_type":1,"item_list":[{"type":1,"text_item":{"text":"Describe this screenshot"},"ref_msg":{"title":"Chart","message_item":{"type":2,"image_item":{"media":{"full_url":"https://novac2c.cdn.weixin.qq.com/c2c/ref-img","aes_key":"${refKey.toString("base64")}"}}}}}]}` +
               `]}`,
             { status: 200 },
           );
@@ -586,7 +661,7 @@ describe("WeChatClawBotAdapter", () => {
           status: 200,
         });
       }
-      if (url === "https://cdn.example/ref-img") {
+      if (url === "https://novac2c.cdn.weixin.qq.com/c2c/ref-img") {
         return new Response(new Uint8Array(refCipher), { status: 200 });
       }
       return new Response("{}", { status: 200 });
