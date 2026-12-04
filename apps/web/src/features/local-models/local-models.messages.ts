@@ -28,6 +28,7 @@ export const localModelsMessages = defineMessages("localModels", {
   observedUpdated: "Updated {time}",
   recheckMemory: "Recheck memory",
   details: "Details",
+  systemMonitor: "System",
   retrying: "Retrying…",
   switchingComputer:
     "Switching {computer}. This can take a few minutes the first time.",
