@@ -429,6 +429,9 @@ export const runnerGatewayEnvelopeSchema = {
             $ref: "#/$defs/AcpHarnessDiagnostic",
           },
         },
+        allow_unverified: {
+          type: "boolean",
+        },
       },
     },
     RuntimeModel: {
@@ -9100,6 +9103,20 @@ export const runnerGatewayEnvelopeSchema = {
           type: "string",
           maxLength: 120,
         },
+        plugin_version: {
+          type: "string",
+          maxLength: 64,
+        },
+        icon_svg: {
+          type: "string",
+          maxLength: 8192,
+        },
+        uninstalled: {
+          type: "boolean",
+        },
+        allow_unverified: {
+          type: "boolean",
+        },
         install_hint: {
           type: "string",
           maxLength: 240,
@@ -9178,6 +9195,12 @@ export const runnerGatewayEnvelopeSchema = {
               $ref: "#/$defs/AcpHarnessId",
             },
             enabled: {
+              type: "boolean",
+            },
+            allow_unverified: {
+              type: "boolean",
+            },
+            uninstall: {
               type: "boolean",
             },
             env_entries: {

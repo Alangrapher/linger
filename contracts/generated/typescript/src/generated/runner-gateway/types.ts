@@ -320,6 +320,8 @@ export type CapabilityAcpHarness = LocalSkillCommandIdentity & {
   action: "configure";
   harness_id: AcpHarnessId;
   enabled?: boolean;
+  allow_unverified?: boolean;
+  uninstall?: boolean;
   /**
    * @maxItems 16
    */
@@ -2151,6 +2153,7 @@ export interface RuntimeDiagnostic {
    * @maxItems 32
    */
   harnesses?: AcpHarnessDiagnostic[];
+  allow_unverified?: boolean;
 }
 export interface RuntimeModel {
   id: string;
@@ -2209,6 +2212,10 @@ export interface AcpHarnessDiagnostic {
     | "incompatible"
     | "error";
   version?: string;
+  plugin_version?: string;
+  icon_svg?: string;
+  uninstalled?: boolean;
+  allow_unverified?: boolean;
   install_hint?: string;
   docs_url?: string;
   /**

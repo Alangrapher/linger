@@ -726,6 +726,8 @@ export interface LocalAcpHarnessConfigureCommand {
   readonly computerId: string;
   readonly harnessId: string;
   readonly enabled?: boolean;
+  readonly allowUnverified?: boolean;
+  readonly uninstall?: boolean;
   readonly envEntries?: readonly AcpHarnessEnvEntry[];
   readonly clearEnvKeys?: readonly string[];
   readonly signal?: AbortSignal;
