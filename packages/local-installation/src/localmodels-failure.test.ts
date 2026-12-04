@@ -727,6 +727,22 @@ it("picks the terminal exception of a long traceback over trailing status lines"
     ).toBeUndefined();
 });
 
+it("keeps an earlier ownership refusal ahead of a later error in the same window", () => {
+  expect(
+    extractLocalmodelsStderrFailure(`error: ${OWNER}\nerror: late\n`)?.message,
+  ).toBe(OWNER);
+  const traceback = extractLocalmodelsStderrFailure(
+    [
+      "Traceback (most recent call last):",
+      '  File "runtime_windows_acl.py", line 12, in verify_owner',
+      `RuntimeError: ${OWNER}`,
+      "error: late",
+    ].join("\n"),
+  );
+  expect(traceback?.message).toContain(OWNER);
+  expect(traceback?.message).not.toBe("late");
+});
+
 it("keeps a prefixed or over-long ownership refusal ahead of a later embedded error", () => {
   expect(
     extractLocalmodelsStderrFailure(

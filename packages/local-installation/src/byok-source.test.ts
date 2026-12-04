@@ -1662,6 +1662,13 @@ describe("BYOK daemon failure diagnostics", () => {
 
     const owner = await listFailure(daemon(1, "", OWNER_STDERR));
     expect(owner.code).toBe(LOCALMODELS_STATE_OWNER_UNSAFE);
+    const laterError = await listFailure(
+      daemon(1, "", `${OWNER_STDERR}error: late\n`),
+    );
+    expect(laterError.code).toBe(LOCALMODELS_STATE_OWNER_UNSAFE);
+    expect(laterError.message).toContain(
+      "Runtime state has a foreign or unreadable owner",
+    );
     expect(owner.message).toContain(
       "Runtime state has a foreign or unreadable owner. Reset ownership",
     );

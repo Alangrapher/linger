@@ -608,46 +608,6 @@ function extractStderrFailureFromWindow(
   if (!redacted.trim()) return undefined;
   const rawLines = redacted.split(/\r\n|\r|\n/);
 
-  let lastTraceback = -1;
-  for (let i = rawLines.length - 1; i >= 0; i -= 1) {
-    if (PYTHON_TRACEBACK_HEADER.test(rawLines[i]!.trim())) {
-      lastTraceback = i;
-      break;
-    }
-  }
-  if (lastTraceback >= 0) {
-    let fallbackLine: string | undefined;
-    for (let i = rawLines.length - 1; i > lastTraceback; i -= 1) {
-      const raw = rawLines[i]!;
-      const trimmed = raw.trim();
-      if (!trimmed) continue;
-      if (raw !== raw.trimStart()) continue;
-      if (
-        PYTHON_CHAIN_LINE.test(trimmed) ||
-        PYTHON_FRAME_LINE.test(trimmed) ||
-        PYTHON_CARET_LINE.test(trimmed) ||
-        PYTHON_WARNING_LINE.test(trimmed) ||
-        DEBUG_LOG_LINE.test(trimmed)
-      ) {
-        continue;
-      }
-      const owner = ownerSegment(trimmed);
-      const cleaned = cleanStderrCandidate(owner ?? trimmed);
-      if (!cleaned) continue;
-      if (
-        owner ||
-        EXPLICIT_ERROR_LINE.test(trimmed) ||
-        RECOGNIZED_ERROR_LINE.test(trimmed)
-      ) {
-        return { message: cleaned };
-      }
-      if (!fallbackLine && !options?.requireErrorSignal) {
-        fallbackLine = cleaned;
-      }
-    }
-    if (fallbackLine) return { message: fallbackLine };
-  }
-
   const candidates: string[] = [];
   let skipIndentedContext = false;
   for (const raw of rawLines) {
@@ -675,15 +635,58 @@ function extractStderrFailureFromWindow(
     }
     candidates.push(trimmed);
   }
+  // An ownership refusal explains every later failure in this window, including
+  // a trailing `error:` line and a traceback's terminal exception.
+  for (const candidate of candidates) {
+    const owner = ownerSegment(candidate);
+    if (!owner) continue;
+    const cleaned = cleanStderrCandidate(owner);
+    if (cleaned) return { message: cleaned };
+  }
+
+  let lastTraceback = -1;
+  for (let i = rawLines.length - 1; i >= 0; i -= 1) {
+    if (PYTHON_TRACEBACK_HEADER.test(rawLines[i]!.trim())) {
+      lastTraceback = i;
+      break;
+    }
+  }
+  if (lastTraceback >= 0) {
+    let fallbackLine: string | undefined;
+    for (let i = rawLines.length - 1; i > lastTraceback; i -= 1) {
+      const raw = rawLines[i]!;
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      if (raw !== raw.trimStart()) continue;
+      if (
+        PYTHON_CHAIN_LINE.test(trimmed) ||
+        PYTHON_FRAME_LINE.test(trimmed) ||
+        PYTHON_CARET_LINE.test(trimmed) ||
+        PYTHON_WARNING_LINE.test(trimmed) ||
+        DEBUG_LOG_LINE.test(trimmed)
+      ) {
+        continue;
+      }
+      const cleaned = cleanStderrCandidate(trimmed);
+      if (!cleaned) continue;
+      if (
+        EXPLICIT_ERROR_LINE.test(trimmed) ||
+        RECOGNIZED_ERROR_LINE.test(trimmed)
+      ) {
+        return { message: cleaned };
+      }
+      if (!fallbackLine && !options?.requireErrorSignal) {
+        fallbackLine = cleaned;
+      }
+    }
+    if (fallbackLine) return { message: fallbackLine };
+  }
+
   if (candidates.length === 0) return undefined;
 
   let picked: string | undefined;
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     const candidate = candidates[i]!;
-    // Before the embedded-error scan, which would cut a prefixed or long
-    // ownership refusal down to a later "Error:" and lose its meaning.
-    picked = ownerSegment(candidate);
-    if (picked) break;
     if (EXPLICIT_ERROR_LINE.test(candidate) && candidate.length <= 300) {
       picked = candidate;
       break;
@@ -723,8 +726,8 @@ function extractStderrFailureFromWindow(
 /**
  * Extracts a bounded, control-stripped, secret-redacted diagnostic from a
  * failed localmodels stderr stream. A long stream is read from its tail and
- * its head; a runtime-state ownership refusal in either wins, since it
- * explains every later failure.
+ * its head; a runtime-state ownership refusal in either window, or anywhere
+ * in one window, wins, since it explains every later failure.
  */
 export function extractLocalmodelsStderrFailure(
   stderr: string,
