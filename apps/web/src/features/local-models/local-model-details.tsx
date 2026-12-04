@@ -2,10 +2,12 @@ import type { ReactNode } from "react";
 import {
   Alert02Icon,
   AlertCircleIcon,
+  ArrowRight01Icon,
   LinkSquare02Icon,
 } from "@hugeicons/core-free-icons";
 import { normalizeLocalPiModel } from "@linger/service-kit/local-pi-model";
 import { NVIDIA_DRIVER_GUIDE_URL } from "@linger/service-kit/nvidia-driver";
+import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { FormFeedback } from "@/components/ui/form-feedback";
@@ -74,6 +76,8 @@ import {
   type ModelEntry,
 } from "./local-models-rules";
 import type { ModelSourceStatus } from "./model-source-queries";
+import { ModelLifecycleFacts } from "./local-model-live-strip";
+import type { ModelLiveTelemetry } from "./local-model-telemetry";
 import {
   AdvancedStorageFact,
   ModelStorageFact,
@@ -270,12 +274,15 @@ export function ModelFacts({
   entry,
   hasPrimaryAssignAction = false,
   isLocalDesktop = false,
+  liveTelemetry,
+  offline = false,
   onAssignAgent,
   onForceLoad,
   onRecheck,
   onRetryLoad,
   onUpdateDriver,
   rechecking = false,
+  tenantId,
   view,
 }: {
   assignableAgents?: readonly AssignableLocalModelAgent[];
@@ -285,12 +292,15 @@ export function ModelFacts({
   entry: ModelEntry;
   hasPrimaryAssignAction?: boolean;
   isLocalDesktop?: boolean;
+  liveTelemetry?: ModelLiveTelemetry;
+  offline?: boolean;
   onAssignAgent?: (agent: AssignableLocalModelAgent) => void;
   onForceLoad?: () => void;
   onRecheck?: () => void;
   onRetryLoad?: () => void;
   onUpdateDriver?: () => void;
   rechecking?: boolean;
+  tenantId?: string;
   view: LocalModelsView;
 }) {
   const t = useT();
@@ -381,7 +391,19 @@ export function ModelFacts({
     model.availability.reason?.code === "DRIVER_UPDATE_REQUIRED";
   const engineShortName = engineBadgeCopy(model.engine);
   const hasMetadata = Boolean(
-    model.publisher || engineDisplay || concurrency || model.license || hostRam,
+    model.publisher ||
+    engineDisplay ||
+    concurrency ||
+    model.license ||
+    hostRam ||
+    (status === "loaded" &&
+      liveTelemetry &&
+      (liveTelemetry.specDecodeAcceptancePct !== null ||
+        liveTelemetry.expertCacheHitPct !== null ||
+        liveTelemetry.pcieSharePct !== null)),
+  );
+  const showSystemMonitorLink = Boolean(
+    status === "loaded" && view.viewer_is_owner && tenantId,
   );
   const hasFooterTags = Boolean(model.quant || capabilities.length);
   const hasRuntimeLinks = Boolean(
@@ -631,8 +653,42 @@ export function ModelFacts({
           {hostRam ? (
             <MetaItem label={t(m.factSystemMemory)} value={hostRam} />
           ) : null}
+          {status === "loaded" &&
+          liveTelemetry &&
+          liveTelemetry.specDecodeAcceptancePct !== null ? (
+            <MetaItem
+              label={t(m.factSpecDecode)}
+              value={t(m.percent, {
+                percent: liveTelemetry.specDecodeAcceptancePct,
+              })}
+            />
+          ) : null}
+          {status === "loaded" &&
+          liveTelemetry &&
+          liveTelemetry.expertCacheHitPct !== null ? (
+            <MetaItem
+              label={t(m.factExpertCacheHit)}
+              value={t(m.percent, {
+                percent: liveTelemetry.expertCacheHitPct,
+              })}
+            />
+          ) : null}
+          {status === "loaded" &&
+          liveTelemetry &&
+          liveTelemetry.pcieSharePct !== null ? (
+            <MetaItem
+              label={t(m.factPcieShare)}
+              value={t(m.percent, { percent: liveTelemetry.pcieSharePct })}
+            />
+          ) : null}
         </div>
       ) : null}
+
+      <ModelLifecycleFacts
+        model={model}
+        observedAt={view.observed_at}
+        offline={offline}
+      />
 
       <ModelStorageFact
         isLocalDesktop={isLocalDesktop}
@@ -731,6 +787,16 @@ export function ModelFacts({
                 <span className="truncate">{modelSourceLabel(sourceUrl)}</span>
                 <Icon className="shrink-0" icon={LinkSquare02Icon} size={12} />
               </a>
+            ) : null}
+            {showSystemMonitorLink && tenantId ? (
+              <Link
+                className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-open-system-monitor=""
+                to={`/t/${encodeURIComponent(tenantId)}/settings/system?computer=${encodeURIComponent(view.computer.computer_id)}`}
+              >
+                <span>{t(m.openSystemMonitor)}</span>
+                <Icon className="shrink-0" icon={ArrowRight01Icon} size={12} />
+              </Link>
             ) : null}
           </div>
           {hasFooterTags ? (

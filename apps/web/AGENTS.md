@@ -149,7 +149,26 @@ build:assets` to check the initial JS budget.
   Opening the page or
   reconnecting an offline Computer auto-refreshes `model-source` and triggers a
   fresh `POST .../local-models` memory snapshot for the owner, while
-  `LOCAL_COMPUTER_OFFLINE` disables BYOK edits immediately. A Computer's detail
+  `LOCAL_COMPUTER_OFFLINE` disables BYOK edits immediately. On the Local model
+  tab, when the selected Computer is online, owned by the viewer, and has at
+  least one loaded local model, `ModelsPage` reuses `useSystemTelemetry`
+  (`src/features/system-telemetry/use-system-telemetry.ts`) to stream 1 Hz live
+  per-model decode TPS, TTFT, slot phase, KV cache occupancy, prefix hit %, and
+  real-anomaly pills (GPU thermal >= 85°C, `io_bound`, Windows WDDM shared
+  memory spill) matched via `component.library_id` (with `library:<id>` and
+  case-insensitive fallbacks), pausing to 0 Hz when hidden, switched away, or
+  unloaded, and surfaces MTP spec decode, PolyStrata expert cache/PCIe share,
+  load duration + 5-phase breakdown, client-ticking uptime & idle auto-standby
+  countdown (anchored to `observed_at` without extra polling), `idle_timeout`
+  standby hints, and concurrency probe metadata in `ModelRow` / `ModelFacts`
+  alongside an `Open System Monitor` link. `ByokPanel` shows `ByokTestResult`
+  `latency_ms` in connection feedback and matched recent 60m TTFT/decode metrics
+  on configured endpoints, and a lazy-loaded `ModelTelemetrySection`
+  (`model-telemetry-section.tsx`, backed by `model-telemetry-queries.ts`)
+  presents cross-runtime live queues, 60-minute Thinking vs Visible TTFT,
+  decode/prefix/error rates, and tenant-scoped `24h`/`7d`/`30d`/`all` token
+  usage across Local, BYOK, and Subscription with graceful offline and 404/501
+  degradation. A Computer's detail
   on the Computers page links here, reads `model-source` for its active runtime
   pill, and reads no local model library state itself.
 - `src/features/voice-settings`: Settings › Voice (`settings/voice`) and the

@@ -26,6 +26,9 @@ import {
 } from "./local-model-agents";
 import { ModelBrandIcon } from "./local-model-brand-icon";
 import { ModelFacts } from "./local-model-details";
+import { LoadedModelTelemetryStrip } from "./local-model-live-strip";
+import type { ModelLiveTelemetry } from "./local-model-telemetry";
+import type { LiveModelTelemetry } from "./model-telemetry-queries";
 import {
   capabilityCopy,
   degradedBadgeCopy,
@@ -257,11 +260,19 @@ function loadedMemoryCopy(model: LocalModel, t: Translate): string {
   return memory;
 }
 
-function RowSpecLine({ model }: { readonly model: LocalModel }) {
+function RowSpecLine({
+  hideBaselineSpeed = false,
+  model,
+}: {
+  readonly hideBaselineSpeed?: boolean;
+  readonly model: LocalModel;
+}) {
   const t = useT();
   const parameters = compactParametersLabel(model, t);
   const context = compactContextLabel(model.context_tokens, t);
-  const baselineSpeed = baselineSpeedShortLabel(model, t);
+  const baselineSpeed = hideBaselineSpeed
+    ? undefined
+    : baselineSpeedShortLabel(model, t);
   const concurrency = compactConcurrencyLabel(model.concurrency, t);
   const capabilities = modelCapabilities(model);
   const specs: {
@@ -467,11 +478,14 @@ export function ModelRow({
   assignableAgents = [],
   assigningAgentId,
   computer,
+  crossRuntimeTelemetry,
   disabled,
   entry,
   expanded,
   inSpotlight = false,
   isLocalDesktop = false,
+  liveTelemetry,
+  offline = false,
   onAssignAgent,
   onRecheck,
   onSelectVariant,
@@ -481,6 +495,7 @@ export function ModelRow({
   selectedForAgents = false,
   showEngineBadge = true,
   switchingForAgents = false,
+  tenantId,
   variants,
   view,
   ...handlers
@@ -489,6 +504,7 @@ export function ModelRow({
   assignableAgents?: readonly AssignableLocalModelAgent[];
   assigningAgentId?: string;
   computer?: TeamHubLocalComputerPage["items"][number];
+  crossRuntimeTelemetry?: LiveModelTelemetry;
   /** Actions are off: the Computer is offline, the viewer only reads, or one is pending. */
   disabled: boolean;
   entry: ModelEntry;
@@ -496,6 +512,8 @@ export function ModelRow({
   /** Rendered inside `FeaturedModelSpotlight`, which already carries the partner header. */
   inSpotlight?: boolean;
   isLocalDesktop?: boolean;
+  liveTelemetry?: ModelLiveTelemetry;
+  offline?: boolean;
   onAssignAgent?: (agent: AssignableLocalModelAgent) => void;
   onRecheck?: () => void;
   onSelectVariant?: (modelId: string) => void;
@@ -508,6 +526,7 @@ export function ModelRow({
   /** Show non-accelerated engine pills (e.g. `llama.cpp`); accelerated engines always show. */
   showEngineBadge?: boolean;
   switchingForAgents?: boolean;
+  tenantId?: string;
   /** Sibling versions of the same logical model when grouped into one card. */
   variants?: readonly ModelEntry[];
   view: LocalModelsView;
@@ -626,9 +645,11 @@ export function ModelRow({
     estimatedMemoryCopy(model, t),
     model.note
       ? t(m.noRoomYet)
-      : usedNames.length
-        ? t(m.standbyAutoLoad)
-        : undefined,
+      : model.last_unload_reason === "idle_timeout"
+        ? t(m.autoStandbyFreedHint)
+        : usedNames.length
+          ? t(m.standbyAutoLoad)
+          : undefined,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -776,7 +797,15 @@ export function ModelRow({
               status={status}
               tag={tag}
             />
-            <RowSpecLine model={model} />
+            <RowSpecLine
+              hideBaselineSpeed={
+                status === "loaded" &&
+                !ending &&
+                liveTelemetry?.decodeTokS !== null &&
+                liveTelemetry?.decodeTokS !== undefined
+              }
+              model={model}
+            />
           </span>
         </button>
         {hasMeta ? (
@@ -969,6 +998,15 @@ export function ModelRow({
           </button>
         </div>
       </div>
+      {status === "loaded" && !ending ? (
+        <LoadedModelTelemetryStrip
+          crossRuntimeTelemetry={crossRuntimeTelemetry}
+          liveTelemetry={liveTelemetry}
+          model={model}
+          observedAt={view.observed_at}
+          offline={offline}
+        />
+      ) : null}
       {entry.status === "downloading" ? (
         <DownloadProgress model={model} progress={progress} />
       ) : null}
@@ -988,12 +1026,15 @@ export function ModelRow({
               entry={entry}
               hasPrimaryAssignAction={showsPrimaryAssignButton}
               isLocalDesktop={isLocalDesktop}
+              liveTelemetry={liveTelemetry}
+              offline={offline}
               onAssignAgent={onAssignAgent}
               onForceLoad={handlers.onForceLoad}
               onRecheck={onRecheck}
               onRetryLoad={handlers.onLoad}
               onUpdateDriver={onUpdateDriver}
               rechecking={rechecking}
+              tenantId={tenantId}
               view={view}
             />
             {removable || stopped ? (

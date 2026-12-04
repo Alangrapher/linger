@@ -2,6 +2,7 @@ import {
   AlertCircleIcon,
   Cancel01Icon,
   CheckmarkCircle02Icon,
+  InformationCircleIcon,
   RefreshIcon,
   ViewIcon,
   ViewOffIcon,
@@ -20,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
+import { Hint } from "@/features/local-computer/computer-hint";
 import { reasoningEffortLabel } from "@/features/rooms/members/use-agent-model-selection";
 import { TeamHubError } from "@/features/teamhub/teamhub-error";
 import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
@@ -38,7 +40,9 @@ import {
 import { byokFailureCopy, byokProtocolLabels } from "./local-models-copy";
 import { localModelsMessages as m } from "./local-models.messages";
 import { invalidateOfflineComputer } from "./local-models-queries";
+import { formatLatencyMs, formatLiveTokS } from "./local-model-telemetry";
 import type { ModelSourceSwitcher } from "./model-source-panel";
+import type { LiveModelTelemetry } from "./model-telemetry-queries";
 import {
   type ByokEndpointInput,
   type ByokInput,
@@ -193,6 +197,7 @@ export function ByokPanel({
   computerId,
   disabled,
   draft,
+  liveTelemetry,
   onDraftChange,
   status,
   switcher,
@@ -202,6 +207,7 @@ export function ByokPanel({
   disabled: boolean;
   /** Preserved form state across Local model ↔ BYOK tab switches on one Computer. */
   draft?: ByokDraftState;
+  liveTelemetry?: LiveModelTelemetry;
   onDraftChange: (draft: ByokDraftState | null) => void;
   status: ModelSourceStatus;
   switcher: ModelSourceSwitcher;
@@ -410,7 +416,13 @@ export function ByokPanel({
     toastShown && test.isSuccess ? (
       <TestToast
         onDismiss={() => setToastShown(false)}
-        title={t(m.byokConnected)}
+        title={
+          test.data.latency_ms !== undefined
+            ? t(m.byokConnectedWithLatency, {
+                latency: formatLatencyMs(test.data.latency_ms),
+              })
+            : t(m.byokConnected)
+        }
         tone="success"
       >
         {test.data.model_id} · {byokContextLabel(test.data.context_window, t)} ·{" "}
@@ -450,6 +462,14 @@ export function ByokPanel({
       active && status.reasoning_effort
         ? reasoningEffortLabel(status.reasoning_effort, t)
         : undefined;
+    const showLiveTelemetry = Boolean(
+      liveTelemetry &&
+      (liveTelemetry.p50_ttft_ms !== undefined ||
+        liveTelemetry.p50_thinking_ttft_ms !== undefined ||
+        liveTelemetry.p50_visible_ttft_ms !== undefined ||
+        liveTelemetry.p50_decode_tok_s !== undefined ||
+        liveTelemetry.prefix_cache_hit_pct !== undefined),
+    );
 
     return (
       <section
@@ -521,7 +541,12 @@ export function ByokPanel({
             {testToastNode}
           </div>
         </div>
-        <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 rounded-b-2xl border-t border-border/40 bg-muted/20 px-6 py-3.5">
+        <div
+          className={cn(
+            "flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-t border-border/40 bg-muted/20 px-6 py-3.5",
+            !showLiveTelemetry && "rounded-b-2xl",
+          )}
+        >
           <div className="min-w-0 flex-1 basis-52">
             <span className="block text-[11px] font-medium text-muted-foreground">
               {t(m.byokUrl)}
@@ -579,6 +604,65 @@ export function ByokPanel({
             )}
           </div>
         </div>
+        {showLiveTelemetry && liveTelemetry ? (
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-b-2xl border-t border-border/35 bg-muted/15 px-6 py-2.5 text-[11.5px] tabular-nums text-muted-foreground"
+            data-byok-live-telemetry=""
+          >
+            <span className="font-medium text-foreground/80">
+              {t(m.byokRecentTelemetryLabel)}
+            </span>
+            {liveTelemetry.p50_thinking_ttft_ms !== undefined ||
+            liveTelemetry.p50_visible_ttft_ms !== undefined ? (
+              <span className="inline-flex items-center gap-1 text-foreground/90">
+                <span>
+                  {t(m.telemetryThinkShort, {
+                    time: formatLatencyMs(liveTelemetry.p50_thinking_ttft_ms),
+                  })}
+                </span>
+                <span aria-hidden className="text-muted-foreground/45">
+                  ·
+                </span>
+                <span>
+                  {t(m.telemetryVisibleShort, {
+                    time: formatLatencyMs(liveTelemetry.p50_visible_ttft_ms),
+                  })}
+                </span>
+                <Hint
+                  align="start"
+                  floating
+                  placement="top"
+                  text={t(m.telemetryThinkingTooltip)}
+                >
+                  <span
+                    aria-hidden
+                    className="inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/60 hover:text-muted-foreground"
+                  >
+                    <Icon icon={InformationCircleIcon} size={11} />
+                  </span>
+                </Hint>
+              </span>
+            ) : liveTelemetry.p50_ttft_ms !== undefined ? (
+              <span>
+                {t(m.liveTtftLabel, {
+                  time: formatLatencyMs(liveTelemetry.p50_ttft_ms),
+                })}
+              </span>
+            ) : null}
+            {liveTelemetry.p50_decode_tok_s !== undefined ? (
+              <span className="font-medium text-foreground/90">
+                {formatLiveTokS(liveTelemetry.p50_decode_tok_s)}
+              </span>
+            ) : null}
+            {liveTelemetry.prefix_cache_hit_pct !== undefined ? (
+              <span>
+                {t(m.livePrefixHitLabel, {
+                  percent: Math.round(liveTelemetry.prefix_cache_hit_pct),
+                })}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </section>
     );
   }
