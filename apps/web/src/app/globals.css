@@ -3218,6 +3218,129 @@ a[href][aria-disabled="true"],
   height: 100%;
   object-fit: cover;
   user-select: none;
+  transform-origin: 50% 86%;
+}
+
+.agent-avatar-tile[data-motion] > img {
+  will-change: transform;
+}
+.agent-avatar-tile[data-motion="prowl"] > img {
+  animation: agent-avatar-prowl 3.2s ease-in-out infinite;
+}
+.agent-avatar-tile[data-motion="bob"] > img {
+  animation: agent-avatar-bob 2.8s ease-in-out infinite;
+}
+.agent-avatar-tile[data-motion="sway"] > img {
+  animation: agent-avatar-sway 3.4s ease-in-out infinite;
+}
+.agent-avatar-tile[data-motion="step"] > img {
+  animation: agent-avatar-step 3s ease-in-out infinite;
+}
+.agent-avatar-tile[data-motion="breathe"] > img {
+  animation: agent-avatar-breathe 3.2s ease-in-out infinite;
+}
+.agent-avatar-tile[data-motion="glide"] > img {
+  animation: agent-avatar-glide 3.4s ease-in-out infinite;
+}
+.agent-avatar-tile[data-motion="float"] > img {
+  animation: agent-avatar-float 3s ease-in-out infinite;
+}
+.agent-avatar-tile[data-motion="pulse"] > img {
+  animation: agent-avatar-pulse 2.8s ease-in-out infinite;
+}
+.agent-avatar-tile[data-motion="hop"] > img {
+  animation: agent-avatar-hop 2.6s ease-in-out infinite;
+}
+
+@keyframes agent-avatar-prowl {
+  0%,
+  100% {
+    transform: translateY(0%) rotate(-0.6deg);
+  }
+  50% {
+    transform: translateY(-0.5%) rotate(0.7deg);
+  }
+}
+@keyframes agent-avatar-bob {
+  0%,
+  100% {
+    transform: translateY(0%) rotate(0.3deg);
+  }
+  50% {
+    transform: translateY(-0.6%) rotate(-0.35deg);
+  }
+}
+@keyframes agent-avatar-sway {
+  0%,
+  100% {
+    transform: rotate(-1.1deg);
+  }
+  50% {
+    transform: translateY(-0.2%) rotate(1.1deg);
+  }
+}
+@keyframes agent-avatar-step {
+  0%,
+  100% {
+    transform: translateX(-0.3%) rotate(-0.45deg);
+  }
+  50% {
+    transform: translateX(0.3%) rotate(0.45deg);
+  }
+}
+@keyframes agent-avatar-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.012);
+  }
+}
+@keyframes agent-avatar-glide {
+  0%,
+  100% {
+    transform: translateX(-0.45%) rotate(0.35deg);
+  }
+  50% {
+    transform: translateX(0.45%) translateY(-0.25%) rotate(-0.35deg);
+  }
+}
+@keyframes agent-avatar-float {
+  0%,
+  100% {
+    transform: translateY(0%) scale(1);
+  }
+  50% {
+    transform: translateY(-0.7%) scale(1.008);
+  }
+}
+@keyframes agent-avatar-pulse {
+  0%,
+  100% {
+    transform: scale(1) rotate(-0.35deg);
+  }
+  50% {
+    transform: scale(1.014) rotate(0.4deg);
+  }
+}
+@keyframes agent-avatar-hop {
+  0%,
+  100% {
+    transform: translateY(0%) scaleY(1);
+  }
+  45% {
+    transform: translateY(-0.7%) scaleY(1.014);
+  }
+  55% {
+    transform: translateY(0%) scaleY(0.99);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-avatar-tile[data-motion] > img {
+    animation: none;
+  }
 }
 
 .agent-avatar-tile[data-kind="image"] > img {
@@ -6011,94 +6134,5 @@ button.question-choice:focus-visible {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-  }
-}
-
-/* Desktop update capsule & monograph changelog primitives that Tailwind
-   utilities cannot express directly (container queries, dialog backdrop,
-   inset pseudo-element hairlines, and indeterminate bar animation). */
-.desktop-update-capsule-layer {
-  container-type: inline-size;
-}
-@container (max-width: 540px) {
-  .desktop-update-cap-long {
-    display: none;
-  }
-  .desktop-update-capsule-anchor {
-    padding-top: 10px;
-    padding-inline: 12px;
-  }
-}
-.app-dialog.desktop-changelog-dialog {
-  margin: auto;
-  padding: 0;
-  width: min(720px, calc(100vw - 32px));
-  min-height: 404px;
-  max-height: min(560px, calc(100dvh - 56px));
-  border-radius: 18px;
-  overflow: hidden;
-  box-shadow:
-    0 0 0 1px hsl(var(--town-foreground) / 0.07),
-    0 22px 54px -14px hsl(var(--town-foreground) / 0.18),
-    0 4px 14px -4px hsl(var(--town-foreground) / 0.07);
-}
-.app-dialog.desktop-changelog-dialog::backdrop {
-  background: hsl(var(--town-background) / 0.25);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-}
-.desktop-changelog-dialog .linger-brand-mark {
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-}
-.desktop-update-ver-active::before {
-  content: "";
-  position: absolute;
-  left: 5px;
-  top: 11px;
-  bottom: 11px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--app-ink);
-}
-.desktop-update-hl-row + .desktop-update-hl-row::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 40px;
-  right: 0;
-  height: 1px;
-  background: hsl(var(--town-foreground) / 0.06);
-}
-.desktop-update-hl-row--img + .desktop-update-hl-row::before {
-  left: 0;
-}
-.desktop-update-fixes-list li::before {
-  content: "\2014";
-  position: absolute;
-  left: 0;
-  color: hsl(var(--town-muted-foreground) / 0.65);
-}
-@keyframes desktop-update-indeterminate {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(300%);
-  }
-}
-.desktop-update-progress-indeterminate {
-  width: 38%;
-  animation: desktop-update-indeterminate 1.2s ease-in-out infinite;
-}
-@media (width < 40rem) {
-  .desktop-update-ver-active::before {
-    display: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .desktop-update-progress-indeterminate {
-    animation: none;
   }
 }

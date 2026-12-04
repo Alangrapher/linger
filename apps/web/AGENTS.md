@@ -22,7 +22,6 @@ build:assets` to check the initial JS budget.
 
 - `src/app`: routes, providers, route error boundaries, and global CSS.
 - `src/features/teamhub`: Human API, Session, error, and realtime adapters.
-- `src/features/desktop-update`: lazy-loaded v5.2 desktop update runtime (`DesktopUpdateRuntime`), provider (`DesktopUpdateProvider`), notification capsule (`DesktopUpdateCapsule`), and two-pane Swiss editorial changelog dialog (`DesktopChangelogDialog`), backed by the shared context in `src/features/auth/desktop-update.ts` (`AccountMenu` replaces status dots with semantic warning/danger avatar rings and opens the same dialog via `Release notes`). Active updater states (`failed`, `ready`, `waiting`, `downloading`, `available`, `installing`) take precedence over unacknowledged `rollbackNotice` in the capsule, menu, and default selected version, while the dialog renders `rollbackNotice` independently of `waiting`/`failed` banners. `lastSeenChangelogVersion` is silently seeded on fresh installs and realigned after rollbacks/downgrades so the one-shot post-update capsule only fires when `appVersion` is SemVer-newer. The capsule anchors inside `.room-surface-card` on Room views (avoiding the right sidebar and collapsing secondary copy below `540px` via container query), inside `.library-layout-body`'s content column on Library/Workspace views (below `.library-desktop-bar`), and inside `.app-page-card` elsewhere.
 - `src/features/rooms`: Room routes, Chat, Timeline, the right sidebar (Agent Info, Activity, Thread, Document) and membership UI.
 - `src/features/web-search`: web search backend queries, bundled provider
   logos and the key field. The chat's search key card reads the backend list
@@ -283,7 +282,7 @@ PolyStrata` over largest footprint, `ModelFacts` surfaces `model.description`,
   dividers, and the footer use the chat metadata tokens. Its titles keep their
   own scale, with desktop content inset toward the middle on both sides and
   the left copy and timeline inset by two additional 40px grid cells. Linger
-  uses the red panda portrait on its slate blue tile.
+  uses the fox portrait on its teal tile.
 - The login header uses the transparent horizontal Linger wordmark in
   `public/linger-wordmark.svg`, with the proportions of `assets/logo-horizontal.svg`.
 - The Another Me Chat shows a collapsed header alert icon while TeamHub's
