@@ -442,6 +442,10 @@ export async function prepareSourceConfiguration(
         process.env.LINGER_LOCAL_SPEECH?.trim() ||
         supplied.LINGER_LOCAL_SPEECH?.trim() ||
         "on",
+      TEAMHUB_MOBILE_ENABLED:
+        process.env.TEAMHUB_MOBILE_ENABLED?.trim() ||
+        supplied.TEAMHUB_MOBILE_ENABLED?.trim() ||
+        "true",
       LOCAL_ENV_FILE: envFile,
       COMPUTER_RELEASE_TARGETS: `${process.platform}-${process.arch}`,
       WEB_HTTP_PORT: String(ports.web),
