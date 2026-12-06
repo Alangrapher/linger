@@ -290,6 +290,7 @@ describe("Room preparation Runtime eligibility", () => {
 
     let failConfigRefresh = false;
     let configCalls = 0;
+    let failedConfigRefreshes = 0;
     let getContextCalls = 0;
     let ensureContextCalls = 0;
     const client = new Proxy(inMemory.client, {
@@ -300,6 +301,7 @@ describe("Room preparation Runtime eligibility", () => {
             // Fail refreshes inside #createContext while simulating a
             // transient materialization failure after contextStore holds the key.
             if (failConfigRefresh && configCalls >= 2) {
+              failedConfigRefreshes += 1;
               throw new Error("transient config refresh failure");
             }
             return target.getConfig(agentId, revision);
@@ -355,9 +357,13 @@ describe("Room preparation Runtime eligibility", () => {
       await expect(
         application.agentManager.ensureBinding(alterEgoRef),
       ).rejects.toThrow("transient config refresh failure");
-      // Let the background store-sync turn from ensure() fail too before
-      // restoring config reads.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      // Drain the background store-sync turn queued by ensure() through the
+      // per-Context lifecycle queue while config refreshes still fail, so no
+      // stale materialization attempt can run after config reads recover.
+      await expect(
+        application.agentManager.resumeContext(alterEgoRef),
+      ).rejects.toThrow("transient config refresh failure");
+      expect(failedConfigRefreshes).toBeGreaterThanOrEqual(2);
       expect(
         await application.agentManager.getContextStatus(alterEgoRef),
       ).toBeNull();

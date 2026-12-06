@@ -27,6 +27,7 @@ func TestDaemonGatesByokConcurrencyAcrossHelloWelcomeUpdateAndModelSource(t *tes
 		stream := &fakeStream{
 			commands: []protocol.Command{
 				{Type: protocol.CommandRunnerWelcome, ConnectionEpoch: 1, ServiceFeatures: []string{serviceFeatureByokEndpoint, serviceFeatureByokConcurrency}},
+				{Type: protocol.CommandRunnerReconciled, ConnectionEpoch: 1, RunnerID: "computer-1"},
 			},
 			wait: release,
 		}
@@ -66,11 +67,11 @@ func TestDaemonGatesByokConcurrencyAcrossHelloWelcomeUpdateAndModelSource(t *tes
 		done := make(chan error, 1)
 		go func() { done <- d.runConnection(context.Background(), device) }()
 		deadline := time.Now().Add(5 * time.Second)
-		for d.GatewayState() != "connected" && time.Now().Before(deadline) {
+		for !d.Reconciled() && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)
 		}
-		if d.GatewayState() != "connected" {
-			t.Fatal("daemon did not reach connected state")
+		if !d.Reconciled() {
+			t.Fatal("daemon did not reach reconciled state")
 		}
 
 		// runner.hello always strips concurrency so older Agent Services accept it.
@@ -150,6 +151,7 @@ func TestDaemonGatesByokConcurrencyAcrossHelloWelcomeUpdateAndModelSource(t *tes
 		stream := &fakeStream{
 			commands: []protocol.Command{
 				{Type: protocol.CommandRunnerWelcome, ConnectionEpoch: 1, ServiceFeatures: []string{serviceFeatureByokEndpoint}},
+				{Type: protocol.CommandRunnerReconciled, ConnectionEpoch: 1, RunnerID: "computer-1"},
 			},
 			wait: release,
 		}
@@ -189,11 +191,11 @@ func TestDaemonGatesByokConcurrencyAcrossHelloWelcomeUpdateAndModelSource(t *tes
 		done := make(chan error, 1)
 		go func() { done <- d.runConnection(context.Background(), device) }()
 		deadline := time.Now().Add(5 * time.Second)
-		for d.GatewayState() != "connected" && time.Now().Before(deadline) {
+		for !d.Reconciled() && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)
 		}
-		if d.GatewayState() != "connected" {
-			t.Fatal("daemon did not reach connected state")
+		if !d.Reconciled() {
+			t.Fatal("daemon did not reach reconciled state")
 		}
 
 		// No post-welcome runtime_diagnostics without byok_concurrency.
