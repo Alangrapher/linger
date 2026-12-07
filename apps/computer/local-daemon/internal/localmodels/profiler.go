@@ -31,6 +31,7 @@ const (
 type ProfileConfig struct {
 	Enabled        bool
 	NsysEnabled    bool
+	CPUStacks      bool
 	ProfileDir     string
 	ExportFormats  string
 	CUDAGraphTrace string
@@ -50,6 +51,9 @@ func ReadProfileConfig(env map[string]string, stateDir string) ProfileConfig {
 
 	rawNsys := strings.ToLower(strings.TrimSpace(lookupEnvFold(env, "LOCALMODELS_PROFILE_NSYS")))
 	nsysEnabled := rawNsys == "1" || rawNsys == "true" || rawNsys == "yes" || rawNsys == "on"
+
+	rawCPUStacks := strings.ToLower(strings.TrimSpace(lookupEnvFold(env, "LOCALMODELS_PROFILE_CPU_STACKS")))
+	cpuStacks := rawCPUStacks != "0" && rawCPUStacks != "false" && rawCPUStacks != "no" && rawCPUStacks != "off"
 
 	profileDir := strings.TrimSpace(lookupEnvFold(env, "LOCALMODELS_PROFILE_DIR"))
 	if profileDir == "" {
@@ -80,6 +84,7 @@ func ReadProfileConfig(env map[string]string, stateDir string) ProfileConfig {
 	return ProfileConfig{
 		Enabled:        enabled,
 		NsysEnabled:    nsysEnabled,
+		CPUStacks:      cpuStacks,
 		ProfileDir:     profileDir,
 		ExportFormats:  exports,
 		CUDAGraphTrace: graphTrace,

@@ -22,6 +22,9 @@ func TestReadProfileConfigDefaultsAndOverrides(t *testing.T) {
 	if defaults.NsysEnabled {
 		t.Fatalf("NsysEnabled = true, want false by default (zero-injection mode)")
 	}
+	if !defaults.CPUStacks {
+		t.Fatalf("CPUStacks = false, want true by default")
+	}
 	if defaults.ProfileDir != filepath.Join(stateDir, "profiles") {
 		t.Fatalf("ProfileDir = %q, want %q", defaults.ProfileDir, filepath.Join(stateDir, "profiles"))
 	}
@@ -37,13 +40,14 @@ func TestReadProfileConfigDefaultsAndOverrides(t *testing.T) {
 	custom := ReadProfileConfig(map[string]string{
 		"LOCALMODELS_PROFILE":            "1",
 		"LOCALMODELS_PROFILE_NSYS":       "1",
+		"LOCALMODELS_PROFILE_CPU_STACKS": "0",
 		"LOCALMODELS_PROFILE_DIR":        customDir,
 		"LOCALMODELS_PROFILE_EXPORT":     "perfetto,html",
 		"LOCALMODELS_PROFILE_CUDA_GRAPH": "node",
 		"LOCALMODELS_PROFILE_NSYS_BIN":   "C:\\nsys.exe",
 		"LOCALMODELS_PROFILE_SAMPLE_MS":  "2",
 	}, stateDir)
-	if !custom.Enabled || !custom.NsysEnabled || custom.ProfileDir != customDir || custom.ExportFormats != "perfetto,html" ||
+	if !custom.Enabled || !custom.NsysEnabled || custom.CPUStacks || custom.ProfileDir != customDir || custom.ExportFormats != "perfetto,html" ||
 		custom.CUDAGraphTrace != "node" || custom.NsysBin != "C:\\nsys.exe" || custom.SampleMs != 5 {
 		t.Fatalf("unexpected custom config: %+v", custom)
 	}

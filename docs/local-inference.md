@@ -152,20 +152,22 @@ vision (`mmproj-BF16`), embedded MTP speculative decoding, and `none`, `low`,
 <sub>PolyStrata is open source (MIT) and runs Qwen3.8-Flash-Next on the Strata
 engine.</sub>
 
-## Developer profiling (Windows + CUDA)
+## Developer profiling (Windows, macOS, and Linux)
 
-On Windows + NVIDIA CUDA hosts, this branch captures a unified Room/Task + daemon +
-Windows/NVML hardware + PolyStrata native inference timeline by default with zero
-`nsys` injection (no administrator privileges, no extra VRAM overhead, and safe for
-continuous desktop sessions). Set `LOCALMODELS_PROFILE=0` to disable profiling, or
-set `LOCALMODELS_PROFILE_NSYS=1` to opt into single-shot on-demand `nsys` CUDA
-kernel capture.
+This branch captures a unified Room/Task + daemon + host/GPU telemetry + PolyStrata
+native inference timeline + out-of-band native CPU call stacks by default with zero
+GPU/CUDA injection (no administrator privileges, no extra VRAM overhead, and safe for
+continuous desktop sessions). Set `LOCALMODELS_PROFILE=0` to disable profiling,
+`LOCALMODELS_PROFILE_CPU_STACKS=0` to skip native CPU stack sampling, or
+`LOCALMODELS_PROFILE_NSYS=1` to opt into single-shot on-demand `nsys` CUDA kernel
+capture on Windows/Linux NVIDIA hosts.
 
 Optional overrides in `lev9/.env` (or the host environment):
 
 ```env
 LOCALMODELS_PROFILE=1
 LOCALMODELS_PROFILE_NSYS=0
+LOCALMODELS_PROFILE_CPU_STACKS=1
 LOCALMODELS_PROFILE_EXPORT=html,perfetto,speedscope
 LOCALMODELS_PROFILE_CUDA_GRAPH=graph
 LOCALMODELS_PROFILE_SAMPLE_MS=10
@@ -178,6 +180,6 @@ Additional overrides:
 
 When profiling is active:
 
-1. In default zero-injection mode (`LOCALMODELS_PROFILE_NSYS=0`), local PolyStrata engines run natively with `STRATA_TRACE_EVENTS=1` (opt-in lightweight in-memory ring buffer exposed at `GET /v1/trace`), while `profiler_telemetry` polls Win32 process-tree counters and `nvml.dll` (GPU SM %, memory bandwidth %, PCIe TX/RX GB/s, clocks, power, temperature, and throttle reasons).
-2. During active Room (`meta`), Task (`alter_ego`), Document (`document`), and background `model_invoke` (`bg`) activity, `linger-computer-daemon` refcounts concurrent waves (`0 -> 1` starts telemetry sampling; `1 -> 0` stops sampling, pulls PolyStrata `/v1/trace`, and exports asynchronously in under 1 second).
-3. Each completed capture writes `<op>.report.html`, `<op>.perfetto.json`, `<op>.speedscope.json`, `app-events.json`, `telemetry.jsonl`, and `engine-trace.json` (plus `.nsys-rep` when `LOCALMODELS_PROFILE_NSYS=1`, with intermediate `.sqlite` automatically cleaned up after export).
+1. In default zero-injection mode (`LOCALMODELS_PROFILE_NSYS=0`), local PolyStrata engines run natively with `STRATA_TRACE_EVENTS=1` (opt-in lightweight in-memory ring buffer exposed at `GET /v1/trace` and fetched with the deployment's `api-key`), while `profiler_telemetry` polls live host and GPU counters (`Win32` + `nvml.dll` on Windows, `/proc` + `libnvidia-ml.so.1` on Linux, `ps` + `vm_stat` + `ioreg IOAccelerator` on macOS) and out-of-band native CPU call stacks (`dbghelp.dll` `StackWalk64` on Windows, `/usr/bin/sample` on macOS, `perf`/`gdb` on Linux).
+2. During active Room (`meta`), Task (`alter_ego`), Document (`document`), and background `model_invoke` (`bg`) activity, `linger-computer-daemon` refcounts concurrent waves (`0 -> 1` starts telemetry and stack sampling; `1 -> 0` stops sampling gracefully, pulls PolyStrata `/v1/trace`, and exports asynchronously).
+3. Each completed capture writes `<op>.report.html` (with 3 Flamegraph views: `End-to-End (App + Engine)`, `Engine CPU (native stacks)`, and `Engine GPU & Phase time`), `<op>.perfetto.json`, `<op>.speedscope.json`, `app-events.json`, `telemetry.jsonl`, `cpu-stacks.jsonl`, and `engine-trace.json` (plus `.nsys-rep` when `LOCALMODELS_PROFILE_NSYS=1`, with intermediate `.sqlite` automatically cleaned up after export).
