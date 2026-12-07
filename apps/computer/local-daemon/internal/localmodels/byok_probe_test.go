@@ -1087,3 +1087,106 @@ func TestByokSupportedEffortsSanitizesHostileInputsOnProbeAndLoad(t *testing.T) 
 		})
 	}
 }
+
+func TestProbeByokUpstreamReapplyPreservesOrClearsSavedEfforts(t *testing.T) {
+	var modelsMu sync.Mutex
+	modelsStatus := http.StatusInternalServerError
+	modelsBody := ""
+	setModels := func(status int, body string) {
+		modelsMu.Lock()
+		modelsStatus = status
+		modelsBody = body
+		modelsMu.Unlock()
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/models" {
+			modelsMu.Lock()
+			st, body := modelsStatus, modelsBody
+			modelsMu.Unlock()
+			w.WriteHeader(st)
+			_, _ = io.WriteString(w, body)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"OK"}}]}`)
+	}))
+	defer srv.Close()
+
+	stateDir := t.TempDir()
+	savedEfforts := []string{"none", "low", "high", "xhigh"}
+	if err := SaveByokCredentials(stateDir, ByokCredentials{
+		Protocol:         "openai-chat",
+		BaseURL:          srv.URL,
+		Path:             "/v1",
+		Endpoint:         "/chat/completions",
+		ModelID:          "qwen4",
+		ContextWindow:    131072,
+		SupportedEfforts: savedEfforts,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Re-apply with nil input while /models returns 500 preserves saved SupportedEfforts.
+	epNil, err := ResolveByokEndpoint(stateDir, nil, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credsNil, err := ProbeByokUpstream(t.Context(), srv.Client(), epNil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(credsNil.SupportedEfforts, savedEfforts) {
+		t.Fatalf("re-apply (nil input, /models 500) SupportedEfforts = %v, want %v", credsNil.SupportedEfforts, savedEfforts)
+	}
+
+	// 2. Re-apply same origin + same model with explicit input while /models returns 500 preserves saved SupportedEfforts.
+	epSame, err := ResolveByokEndpoint(stateDir, &wire.ByokConfigInput{
+		BaseURL: srv.URL, Path: "/v1", Endpoint: "/chat/completions", Protocol: "openai-chat", ModelID: "qwen4",
+	}, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credsSame, err := ProbeByokUpstream(t.Context(), srv.Client(), epSame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(credsSame.SupportedEfforts, savedEfforts) {
+		t.Fatalf("re-apply (same model, /models 500) SupportedEfforts = %v, want %v", credsSame.SupportedEfforts, savedEfforts)
+	}
+
+	// 3. Switching to a different model while /models returns 500 must NOT inherit old SupportedEfforts.
+	epOther, err := ResolveByokEndpoint(stateDir, &wire.ByokConfigInput{
+		BaseURL: srv.URL, Path: "/v1", Endpoint: "/chat/completions", Protocol: "openai-chat", ModelID: "other-model",
+	}, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credsOther, err := ProbeByokUpstream(t.Context(), srv.Client(), epOther)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credsOther.SupportedEfforts != nil {
+		t.Fatalf("switching model (/models 500) SupportedEfforts = %v, want nil", credsOther.SupportedEfforts)
+	}
+
+	// 4. Re-apply same model when /models returns 200 without supported_reasoning_efforts clears old SupportedEfforts.
+	setModels(http.StatusOK, `{"data":[{"id":"qwen4","max_model_len":131072}]}`)
+	credsCleared, err := ProbeByokUpstream(t.Context(), srv.Client(), epSame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credsCleared.SupportedEfforts != nil {
+		t.Fatalf("re-apply (/models 200 without efforts) SupportedEfforts = %v, want nil", credsCleared.SupportedEfforts)
+	}
+
+	// 5. Re-apply same model when /models returns 200 with updated efforts replaces saved SupportedEfforts.
+	setModels(http.StatusOK, `{"data":[{"id":"qwen4","max_model_len":131072,"supported_reasoning_efforts":["low","high"]}]}`)
+	credsUpdated, err := ProbeByokUpstream(t.Context(), srv.Client(), epSame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(credsUpdated.SupportedEfforts, []string{"low", "high"}) {
+		t.Fatalf("re-apply (/models 200 updated) SupportedEfforts = %v, want [low high]", credsUpdated.SupportedEfforts)
+	}
+}

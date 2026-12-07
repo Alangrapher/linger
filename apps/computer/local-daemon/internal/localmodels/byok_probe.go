@@ -86,6 +86,7 @@ type ByokEndpoint struct {
 	ModelID               string
 	ContextWindow         uint64
 	ExplicitContextWindow bool
+	SupportedEfforts      []string
 	Private               bool
 }
 
@@ -353,14 +354,15 @@ func ResolveByokEndpoint(stateDir string, input *wire.ByokConfigInput, requireIn
 			return ByokEndpoint{}, urlErr
 		}
 		return ByokEndpoint{
-			BaseURL:       saved.BaseURL,
-			Path:          saved.Path,
-			Endpoint:      saved.Endpoint,
-			Protocol:      saved.Protocol,
-			APIKey:        saved.APIKey,
-			ModelID:       saved.ModelID,
-			ContextWindow: saved.ContextWindow,
-			Private:       private,
+			BaseURL:          saved.BaseURL,
+			Path:             saved.Path,
+			Endpoint:         saved.Endpoint,
+			Protocol:         saved.Protocol,
+			APIKey:           saved.APIKey,
+			ModelID:          saved.ModelID,
+			ContextWindow:    saved.ContextWindow,
+			SupportedEfforts: slices.Clone(saved.SupportedEfforts),
+			Private:          private,
 		}, nil
 	}
 	baseURL, private, err := ValidateByokURL(input.BaseURL)
@@ -387,8 +389,12 @@ func ResolveByokEndpoint(stateDir string, input *wire.ByokConfigInput, requireIn
 	}
 	window := defaultByokContextWindow
 	explicitWindow := false
-	if saved != nil && saved.ContextWindow > 0 && sameByokOrigin(saved.BaseURL, baseURL) && saved.ModelID == modelID {
-		window = saved.ContextWindow
+	var savedEfforts []string
+	if saved != nil && sameByokOrigin(saved.BaseURL, baseURL) && saved.ModelID == modelID {
+		if saved.ContextWindow > 0 {
+			window = saved.ContextWindow
+		}
+		savedEfforts = slices.Clone(saved.SupportedEfforts)
 	}
 	if input.ContextWindow != nil {
 		if *input.ContextWindow < 1 || *input.ContextWindow > maxByokContextWindow {
@@ -410,6 +416,7 @@ func ResolveByokEndpoint(stateDir string, input *wire.ByokConfigInput, requireIn
 		ModelID:               modelID,
 		ContextWindow:         window,
 		ExplicitContextWindow: explicitWindow,
+		SupportedEfforts:      savedEfforts,
 		Private:               private,
 	}, nil
 }
@@ -683,6 +690,7 @@ func ProbeByokUpstream(ctx context.Context, client *http.Client, endpoint ByokEn
 		window = defaultByokContextWindow
 	}
 	var supportedEfforts []string
+	modelsListed := false
 	listBudget := 8 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
 		remaining := time.Until(deadline)
@@ -695,12 +703,16 @@ func ProbeByokUpstream(ctx context.Context, client *http.Client, endpoint ByokEn
 		_, listed, listErr := fetchByokListedModels(listCtx, client, endpoint)
 		cancel()
 		if listErr == nil {
+			modelsListed = true
 			foundWindow, foundEfforts := byokListedModelMetadata(listed, endpoint.ModelID)
 			if !endpoint.ExplicitContextWindow && foundWindow > 0 {
 				window = foundWindow
 			}
 			supportedEfforts = foundEfforts
 		}
+	}
+	if !modelsListed {
+		supportedEfforts = sanitizeByokEfforts(endpoint.SupportedEfforts)
 	}
 
 	return ByokCredentials{
