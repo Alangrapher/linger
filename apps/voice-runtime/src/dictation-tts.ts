@@ -9,6 +9,11 @@ import {
 } from "@livekit/rtc-node";
 
 import {
+  AmbientNoiseFloor,
+  ForegroundMakeupGain,
+  frameLevelDb,
+} from "./foreground-audio.js";
+import {
   DICTATION_TTS_TARGET_SAMPLE_RATE,
   isLocalTtsStreamUnsupportedError,
   type LocalTTSSynthesizeFn,
@@ -58,6 +63,10 @@ const detectorWindowSamples = 512; // 32 ms at 16 kHz
 // (320 ms), and paused confirmation (96 ms) so opening syllables are never
 // clipped when a real user interruption confirms.
 const preRollSamples = Math.round(inputSampleRate * 0.8); // 800 ms
+const listeningPreRollSamples = Math.round(inputSampleRate * 0.256); // 256 ms
+const listeningOnsetSamples = 2 * detectorWindowSamples; // 64 ms
+const listeningQuietGateSamples = 9 * detectorWindowSamples; // 288 ms
+const listeningPreRollIdleFlushWindows = 2;
 const bargeInSpeechSamples = Math.round(inputSampleRate * 0.256); // 256 ms
 const shortBargeInSpeechSamples = Math.round(inputSampleRate * 0.224); // 224 ms
 const pauseEchoGuardSamples = Math.round(inputSampleRate * 0.256); // 256 ms
@@ -69,9 +78,8 @@ const playbackVadStart = 0.65;
 const playbackVadStay = 0.45;
 const otherSpeakerDb = 10;
 const faintestSpeechDb = -50;
-const playbackFloorDb = -38;
 const uncalibratedPlaybackFloorDb = -32;
-const minCalibratedUserLevelDb = -36;
+const minCalibratedUserLevelDb = -44;
 const maxTurnLevelShiftDb = 4;
 const levelHysteresisDb = 6;
 const nearVoiceMarginDb = 6;
@@ -1150,21 +1158,22 @@ class BoundedFrameQueue {
 }
 
 /**
- * Silero VAD playback gate for non-Live Voice Mode.
+ * Silero VAD foreground-speech and playback barge-in gate for non-Live Voice
+ * Mode (`chat_dictation`).
  *
- * When TTS is idle, frames pass directly to ASR with zero latency while
- * calibrating the user's foreground speaking level across turns. When TTS
- * audio is actively playing, microphone frames are held in an 800 ms sliding
- * pre-roll (emitting matching silence frames for evicted audio so ASR sample
- * counts stay exact).
+ * During listening, tracks the room's ambient noise floor and the foreground
+ * user's speaking level so distant speakers across the room are silenced
+ * before reaching ASR (preserving exact 1:1 PCM sample counts and buffering
+ * opening consonants across a 64 ms onset confirmation). Admitted foreground
+ * speech from quiet hardware microphones receives bounded post-gate makeup
+ * gain without amplifying gated noise or distant voices.
  *
- * When `onPause` and `onResume` are supplied, barge-in uses two-stage
- * confirmation matching `live-worker.ts`: sustained speech first pauses
- * playout so in-flight speaker echo clears for 320 ms; only speech continuing
- * after the echo guard permanently cancels TTS and flushes the pre-roll to
- * ASR. If the microphone goes quiet once playout pauses (speaker echo or a
- * brief transient), playback resumes seamlessly and pre-roll is discarded as
- * silence.
+ * When TTS audio is actively playing, microphone frames are held in an 800 ms
+ * sliding pre-roll (emitting matching silence frames for evicted audio). When
+ * `onPause` and `onResume` are supplied, barge-in uses two-stage confirmation
+ * matching `live-worker.ts`: sustained speech first pauses playout so
+ * in-flight speaker echo clears for 256 ms; only speech continuing after the
+ * echo guard permanently cancels TTS and flushes the pre-roll to ASR.
  */
 export class DictationBargeInGate {
   #detector?: SpeechActivityDetector;
@@ -1173,13 +1182,20 @@ export class DictationBargeInGate {
   readonly #onResume?: () => void;
   readonly #onBargeIn: () => void;
 
+  readonly #noiseFloor = new AmbientNoiseFloor();
+  readonly #makeupGain = new ForegroundMakeupGain();
   #preRoll: Int16Array[] = [];
   #preRollSamples = 0;
+  #preRollIdleWindows = 0;
   #turnLevels: number[] = [];
   #quietListeningSamples = 0;
   #userLevelDb?: number;
+  #lastAdmittedLevelDb?: number;
   #trackCalibrated = false;
   #userSpeaking = false;
+  #listeningGated = true;
+  #listeningOnsetSamples = 0;
+  #listeningQuietSamples = 0;
   #vadSpeech = false;
   #interruptionSamples = 0;
   #interruptionGapWindows = 0;
@@ -1199,16 +1215,16 @@ export class DictationBargeInGate {
 
   constructor(options: {
     readonly detector?: SpeechActivityDetector;
-    readonly isPlaybackActive: () => boolean;
+    readonly isPlaybackActive?: () => boolean;
     readonly onPause?: () => boolean | void;
     readonly onResume?: () => void;
-    readonly onBargeIn: () => void;
+    readonly onBargeIn?: () => void;
   }) {
     this.#detector = options.detector;
-    this.#isPlaybackActive = options.isPlaybackActive;
+    this.#isPlaybackActive = options.isPlaybackActive ?? (() => false);
     this.#onPause = options.onPause;
     this.#onResume = options.onResume;
-    this.#onBargeIn = options.onBargeIn;
+    this.#onBargeIn = options.onBargeIn ?? (() => undefined);
   }
 
   /**
@@ -1217,9 +1233,17 @@ export class DictationBargeInGate {
    */
   async processFrame(frame: Int16Array): Promise<Int16Array[]> {
     const playing = this.#isPlaybackActive();
+    let transitionPrefix: Int16Array[] | undefined;
     if (playing && !this.#wasPlaying) {
+      if (this.#preRoll.length > 0) {
+        transitionPrefix = this.#flushPreRollAsSilence();
+      }
       this.#resetPlaybackTracking();
       this.#resetPausedState();
+      this.#listeningGated = true;
+      this.#listeningOnsetSamples = 0;
+      this.#listeningQuietSamples = 0;
+      this.#preRollIdleWindows = 0;
       this.#rearmQuietWindows = 0;
       this.#wasPlaying = true;
       this.#bargedInThisReply = false;
@@ -1232,20 +1256,27 @@ export class DictationBargeInGate {
       // When TTS ends naturally (not via barge-in), hold a brief echo-tail
       // guard while flushing any pre-roll as silence.
       if (!this.#bargedInThisReply) {
+        this.#listeningGated = true;
+        this.#listeningOnsetSamples = 0;
+        this.#listeningQuietSamples = 0;
+        this.#preRollIdleWindows = 0;
         this.#echoGuardRemaining = postPlaybackEchoGuardSamples;
       }
     }
 
-    const gated = playing || this.#echoGuardRemaining > 0;
+    const withPrefix = (frames: Int16Array[]): Int16Array[] =>
+      transitionPrefix ? [...transitionPrefix, ...frames] : frames;
+
+    const playbackGated = playing || this.#echoGuardRemaining > 0;
     if (!this.#detector) {
-      if (!gated) return [frame];
+      if (!playbackGated) return withPrefix([frame]);
       if (this.#echoGuardRemaining > 0) {
         this.#echoGuardRemaining = Math.max(
           0,
           this.#echoGuardRemaining - frame.length,
         );
       }
-      return [new Int16Array(frame.length)];
+      return withPrefix([new Int16Array(frame.length)]);
     }
 
     let activity: SpeechActivity[];
@@ -1254,17 +1285,17 @@ export class DictationBargeInGate {
     } catch {
       this.#detector.close();
       this.#detector = undefined;
-      return this.#flushPreRollAsReal(frame);
+      this.#listeningGated = false;
+      this.#makeupGain.reset();
+      const out = this.#preRoll.splice(0);
+      this.#preRollSamples = 0;
+      this.#preRollIdleWindows = 0;
+      out.push(frame);
+      return withPrefix(out);
     }
 
-    if (!gated) {
-      this.#calibrateListening(activity);
-      if (this.#preRoll.length > 0) {
-        const flushed = this.#flushPreRollAsSilence();
-        flushed.push(frame);
-        return flushed;
-      }
-      return [frame];
+    if (!playbackGated) {
+      return withPrefix(this.#processListeningFrame(frame, activity));
     }
 
     if (!playing && this.#echoGuardRemaining > 0) {
@@ -1274,7 +1305,7 @@ export class DictationBargeInGate {
       );
       const out = this.#flushPreRollAsSilence();
       out.push(new Int16Array(frame.length));
-      return out;
+      return withPrefix(out);
     }
 
     let rejected = false;
@@ -1421,10 +1452,14 @@ export class DictationBargeInGate {
       this.#wasPlaying = false;
       this.#echoGuardRemaining = 0;
       this.#rearmQuietWindows = 0;
+      this.#listeningGated = false;
+      this.#listeningQuietSamples = 0;
+      this.#listeningOnsetSamples = 0;
+      this.#preRollIdleWindows = 0;
       this.#resetPlaybackTracking();
       this.#resetPausedState();
       this.#onBargeIn();
-      return this.#flushPreRollAsReal(frame);
+      return withPrefix(this.#flushPreRollAsReal(frame));
     }
 
     if (resumedFromPause) {
@@ -1434,29 +1469,16 @@ export class DictationBargeInGate {
       this.#onResume?.();
       const out = this.#flushPreRollAsSilence();
       out.push(new Int16Array(frame.length));
-      return out;
+      return withPrefix(out);
     }
 
     if (rejected && !this.#paused) {
       const out = this.#flushPreRollAsSilence();
       out.push(new Int16Array(frame.length));
-      return out;
+      return withPrefix(out);
     }
 
-    // Hold frame in sliding 800 ms pre-roll; emit silence for any evicted head
-    // so downstream ASR sample counts remain 1:1 with microphone input.
-    this.#preRoll.push(frame.slice());
-    this.#preRollSamples += frame.length;
-    const evicted: Int16Array[] = [];
-    while (
-      this.#preRoll.length > 0 &&
-      this.#preRollSamples - this.#preRoll[0]!.length >= preRollSamples
-    ) {
-      const oldest = this.#preRoll.shift()!;
-      this.#preRollSamples -= oldest.length;
-      evicted.push(new Int16Array(oldest.length));
-    }
-    return evicted;
+    return withPrefix(this.#bufferPreRoll(frame, preRollSamples));
   }
 
   /** Drains any held pre-roll as silence when the microphone track stops. */
@@ -1467,47 +1489,127 @@ export class DictationBargeInGate {
   close(): void {
     this.#preRoll.length = 0;
     this.#preRollSamples = 0;
+    this.#preRollIdleWindows = 0;
+    this.#noiseFloor.reset();
+    this.#makeupGain.reset();
     this.#detector?.close();
     this.#detector = undefined;
   }
 
-  #calibrateListening(activity: readonly SpeechActivity[]): void {
+  #processListeningFrame(
+    frame: Int16Array,
+    activity: readonly SpeechActivity[],
+  ): Int16Array[] {
+    let openedNow = false;
+    let rejected = false;
+
     for (const window of activity) {
-      const { baseSpeech } = this.#evaluateUserSpeech(window, false);
-      if (baseSpeech) {
-        this.#quietListeningSamples = 0;
+      const { speech, baseSpeech } = this.#evaluateUserSpeech(window, false);
+      this.#updateListeningCalibration(speech);
+      const windowRejected = window.speech && !speech;
+      if (windowRejected) rejected = true;
+
+      if (!this.#listeningGated) {
+        if (speech) {
+          this.#listeningQuietSamples = 0;
+          this.#lastAdmittedLevelDb = window.levelDb;
+        } else {
+          this.#listeningQuietSamples += detectorWindowSamples;
+          if (this.#listeningQuietSamples >= listeningQuietGateSamples) {
+            this.#listeningGated = true;
+            this.#listeningOnsetSamples = 0;
+            this.#preRollIdleWindows = 0;
+          }
+        }
         continue;
       }
-      this.#quietListeningSamples += detectorWindowSamples;
-      if (
-        !this.#trackCalibrated &&
-        this.#turnLevels.length >= initialCalibrationWindows
-      ) {
-        this.#userLevelDb = this.#estimateTurnLevel();
-        this.#trackCalibrated = true;
+
+      if (baseSpeech) {
+        this.#preRollIdleWindows = 0;
+        this.#lastAdmittedLevelDb = window.levelDb;
+        this.#listeningOnsetSamples += detectorWindowSamples;
+        if (this.#listeningOnsetSamples >= listeningOnsetSamples) {
+          this.#listeningGated = false;
+          this.#listeningQuietSamples = 0;
+          this.#listeningOnsetSamples = 0;
+          openedNow = true;
+        }
+      } else {
+        this.#listeningOnsetSamples = 0;
+        if (
+          windowRejected ||
+          window.levelDb >= this.#noiseFloor.candidateEnergyDb(faintestSpeechDb)
+        ) {
+          this.#preRollIdleWindows = 0;
+        } else if (this.#preRoll.length > 0) {
+          this.#preRollIdleWindows += 1;
+        }
       }
-      if (
-        this.#quietListeningSamples >= quietTurnResetSamples &&
-        this.#turnLevels.length >= initialCalibrationWindows
-      ) {
+    }
+
+    if (openedNow) {
+      return this.#flushPreRollAsReal(frame);
+    }
+
+    if (!this.#listeningGated) {
+      const out = this.#flushPreRollAsSilence();
+      out.push(this.#applyMakeupGain(frame));
+      return out;
+    }
+
+    if (rejected) {
+      const out = this.#flushPreRollAsSilence();
+      out.push(new Int16Array(frame.length));
+      return out;
+    }
+
+    const quietToEmitImmediately =
+      this.#listeningOnsetSamples === 0 &&
+      (this.#preRollIdleWindows >= listeningPreRollIdleFlushWindows ||
+        (this.#preRoll.length === 0 &&
+          frameLevelDb(frame) <
+            this.#noiseFloor.candidateEnergyDb(faintestSpeechDb)));
+    if (quietToEmitImmediately) {
+      this.#preRollIdleWindows = 0;
+      const out = this.#flushPreRollAsSilence();
+      out.push(new Int16Array(frame.length));
+      return out;
+    }
+
+    return this.#bufferPreRoll(frame, listeningPreRollSamples);
+  }
+
+  #updateListeningCalibration(userSpeech: boolean): void {
+    if (userSpeech) {
+      this.#quietListeningSamples = 0;
+      return;
+    }
+    this.#quietListeningSamples += detectorWindowSamples;
+    if (
+      !this.#trackCalibrated &&
+      this.#quietListeningSamples >= listeningQuietGateSamples &&
+      this.#turnLevels.length >= initialCalibrationWindows
+    ) {
+      this.#userLevelDb = this.#estimateTurnLevel();
+      this.#trackCalibrated = true;
+    }
+    if (this.#quietListeningSamples >= quietTurnResetSamples) {
+      if (this.#turnLevels.length >= initialCalibrationWindows) {
         const estimate = this.#estimateTurnLevel();
-        if (this.#userLevelDb === undefined) {
+        if (this.#userLevelDb === undefined || estimate <= this.#userLevelDb) {
           this.#userLevelDb = estimate;
         } else {
-          const delta = Math.max(
-            -maxTurnLevelShiftDb,
-            Math.min(
-              maxTurnLevelShiftDb,
-              (estimate - this.#userLevelDb) * 0.35,
-            ),
+          const delta = Math.min(
+            maxTurnLevelShiftDb,
+            (estimate - this.#userLevelDb) * 0.35,
           );
           this.#userLevelDb = Math.max(
             minCalibratedUserLevelDb,
             this.#userLevelDb + delta,
           );
         }
-        this.#turnLevels.length = 0;
       }
+      this.#turnLevels.length = 0;
     }
   }
 
@@ -1522,22 +1624,28 @@ export class DictationBargeInGate {
     { speech, levelDb }: SpeechActivity,
     duringPlayback: boolean,
   ): { speech: boolean; baseSpeech: boolean } {
+    if (!duringPlayback && !speech) {
+      this.#noiseFloor.observeNonSpeech(levelDb);
+    }
     const learned = this.#userLevelDb;
     const useRelativeThreshold = learned !== undefined && this.#trackCalibrated;
+    const listeningFloorDb =
+      this.#noiseFloor.floorThresholdDb(faintestSpeechDb);
     const baseThreshold = duringPlayback
       ? useRelativeThreshold
-        ? Math.max(playbackFloorDb, learned - otherSpeakerDb)
-        : uncalibratedPlaybackFloorDb
+        ? Math.max(listeningFloorDb, learned - otherSpeakerDb)
+        : Math.max(listeningFloorDb, uncalibratedPlaybackFloorDb)
       : Math.max(
-          faintestSpeechDb,
-          useRelativeThreshold ? learned - otherSpeakerDb : faintestSpeechDb,
+          listeningFloorDb,
+          useRelativeThreshold ? learned - otherSpeakerDb : listeningFloorDb,
         );
     const followTail =
-      this.#userSpeaking && (!duringPlayback || this.#nearVoiceOnset);
+      this.#userSpeaking &&
+      (duringPlayback ? this.#nearVoiceOnset : !this.#listeningGated);
     const threshold = baseThreshold - (followTail ? levelHysteresisDb : 0);
     this.#userSpeaking = speech && levelDb >= threshold;
     const baseSpeech = speech && levelDb >= baseThreshold;
-    if (baseSpeech && !duringPlayback) {
+    if (this.#userSpeaking && !duringPlayback) {
       if (this.#turnLevels.length >= maxLevelSamples) {
         this.#turnLevels.shift();
       }
@@ -1550,6 +1658,30 @@ export class DictationBargeInGate {
       }
     }
     return { speech: this.#userSpeaking, baseSpeech };
+  }
+
+  #applyMakeupGain(frame: Int16Array): Int16Array {
+    return this.#makeupGain.apply(
+      frame,
+      this.#userLevelDb ?? this.#lastAdmittedLevelDb,
+    );
+  }
+
+  #bufferPreRoll(frame: Int16Array, limitSamples: number): Int16Array[] {
+    // Hold frame in sliding pre-roll; emit silence for any evicted head so
+    // downstream ASR sample counts remain 1:1 with microphone input.
+    this.#preRoll.push(frame.slice());
+    this.#preRollSamples += frame.length;
+    const evicted: Int16Array[] = [];
+    while (
+      this.#preRoll.length > 0 &&
+      this.#preRollSamples - this.#preRoll[0]!.length >= limitSamples
+    ) {
+      const oldest = this.#preRoll.shift()!;
+      this.#preRollSamples -= oldest.length;
+      evicted.push(new Int16Array(oldest.length));
+    }
+    return evicted;
   }
 
   #resetPlaybackTracking(): void {
@@ -1571,9 +1703,12 @@ export class DictationBargeInGate {
   }
 
   #flushPreRollAsReal(currentFrame: Int16Array): Int16Array[] {
-    const out = this.#preRoll.splice(0);
+    const out = this.#preRoll
+      .splice(0)
+      .map((held) => this.#applyMakeupGain(held));
     this.#preRollSamples = 0;
-    out.push(currentFrame);
+    this.#preRollIdleWindows = 0;
+    out.push(this.#applyMakeupGain(currentFrame));
     return out;
   }
 
@@ -1583,6 +1718,7 @@ export class DictationBargeInGate {
       .splice(0)
       .map((held) => new Int16Array(held.length));
     this.#preRollSamples = 0;
+    this.#preRollIdleWindows = 0;
     return out;
   }
 }

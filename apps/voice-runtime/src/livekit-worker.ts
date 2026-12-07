@@ -381,6 +381,7 @@ export class VoiceTrackWorker {
     const controller = new AbortController();
     let asr: ASRStream | undefined;
     let bargeInGate: DictationBargeInGate | undefined;
+    let pendingVad: Promise<SpeechActivityDetector | undefined> | undefined;
     let audioTask: Promise<number> | undefined;
     let eventTask: Promise<void> | undefined;
     let readinessTimer: ReturnType<typeof setInterval> | undefined;
@@ -405,6 +406,9 @@ export class VoiceTrackWorker {
       publisherGeneration,
     );
     try {
+      // Open Silero in parallel with ASR startup so foreground gating adds no
+      // extra wait to dictation readiness.
+      pendingVad = this.dictation ? this.createBargeInVad() : undefined;
       const opened = await withTimeout<ASRStream>(
         this.dictation
           ? DictationASRStream.open(
@@ -456,21 +460,27 @@ export class VoiceTrackWorker {
             refreshReadiness();
           });
       }
-      if (this.dictation && this.dictationTts) {
+      if (this.dictation) {
         const tts = this.dictationTts;
-        // Load the reply voice once the speech model has settled: both loads
-        // compete for the same CPU, and the first words are needed before the
-        // first reply.
-        void (this.asr.engineSettled?.() ?? Promise.resolve()).then(() =>
-          tts.warm(),
-        );
-        const detector = await this.createBargeInVad();
+        if (tts) {
+          // Load the reply voice once the speech model has settled: both loads
+          // compete for the same CPU, and the first words are needed before the
+          // first reply.
+          void (this.asr.engineSettled?.() ?? Promise.resolve()).then(() =>
+            tts.warm(),
+          );
+        }
+        const detector = await pendingVad;
         bargeInGate = new DictationBargeInGate({
           detector,
-          isPlaybackActive: () => tts.isAudioActive,
-          onPause: () => tts.pause(),
-          onResume: () => tts.resume(),
-          onBargeIn: () => tts.cancel("barge_in"),
+          ...(tts
+            ? {
+                isPlaybackActive: () => tts.isAudioActive,
+                onPause: () => tts.pause(),
+                onResume: () => tts.resume(),
+                onBargeIn: () => tts.cancel("barge_in"),
+              }
+            : {}),
         });
       }
       eventTask = this.forwardEvents(
@@ -534,7 +544,13 @@ export class VoiceTrackWorker {
         audioTask,
         eventTask,
       );
-      bargeInGate?.close();
+      if (bargeInGate) {
+        bargeInGate.close();
+      } else if (pendingVad) {
+        void pendingVad
+          .then((detector) => detector?.close())
+          .catch(() => undefined);
+      }
     }
   }
 

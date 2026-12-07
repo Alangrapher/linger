@@ -371,8 +371,17 @@ describe("Voice Mode transport boundaries", () => {
     });
 
     expect(media.createTrack.mock.calls.map(([options]) => options)).toEqual([
-      expect.objectContaining({ deviceId: { exact: "usb" } }),
-      expect.objectContaining({ deviceId: undefined }),
+      expect.objectContaining({
+        autoGainControl: false,
+        echoCancellation: true,
+        noiseSuppression: true,
+        voiceIsolation: false,
+        deviceId: { exact: "usb" },
+      }),
+      expect.objectContaining({
+        autoGainControl: false,
+        deviceId: undefined,
+      }),
     ]);
     expect(adoptDevice).toHaveBeenCalledExactlyOnceWith("default-mic");
     await connection.close();

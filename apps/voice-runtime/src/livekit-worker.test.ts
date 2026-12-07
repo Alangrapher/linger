@@ -850,14 +850,12 @@ describe("VoiceTrackWorker identities", () => {
         };
       },
     };
-    const worker = new VoiceTrackWorker(
-      client as never,
-      provider,
-      undefined,
-      options.asrFlushTimeoutMs === undefined
-        ? undefined
-        : { asrFlushTimeoutMs: options.asrFlushTimeoutMs },
-    );
+    const worker = new VoiceTrackWorker(client as never, provider, undefined, {
+      ...(options.asrFlushTimeoutMs === undefined
+        ? {}
+        : { asrFlushTimeoutMs: options.asrFlushTimeoutMs }),
+      createBargeInVad: async () => undefined,
+    });
     (worker as unknown as { dictation: boolean }).dictation = true;
     let sent = false;
     const input = {
@@ -1037,5 +1035,192 @@ describe("VoiceTrackWorker identities", () => {
       "linger.voice_asr_loading": "",
     });
     expect(currentAttributes["linger.voice_asr_loading"]).toBe("");
+  });
+
+  it("gates distant speakers during idle chat_dictation listening even without Local TTS", async () => {
+    const receivedFrames: Int16Array[] = [];
+    const client = {
+      claimMediaEpoch: claimEpochs(),
+      reportObservation: vi.fn(async () => ({ status: "accepted" })),
+    };
+    const provider = {
+      open: async () => {
+        let end!: () => void;
+        const done = new Promise<void>((resolve) => {
+          end = resolve;
+        });
+        return {
+          sendPCM: async (frame: Int16Array) => {
+            receivedFrames.push(frame.slice());
+          },
+          finalize: async () => undefined,
+          finish: async () => {
+            end();
+          },
+          close: async () => {
+            end();
+          },
+          async *events(): AsyncIterable<ASREvent> {
+            await done;
+            yield* [];
+          },
+        };
+      },
+    };
+    let cursor = 0;
+    let frameIndex = 0;
+    const worker = new VoiceTrackWorker(client as never, provider, undefined, {
+      // No dictationTts configured (text-only / system TTS chat_dictation).
+      createBargeInVad: async () => ({
+        pushPCM: async (frame: Int16Array) => {
+          const idx = frameIndex++;
+          cursor += frame.length;
+          if (idx <= 3) {
+            return [
+              {
+                throughSample: cursor,
+                speech: true,
+                levelDb: -20,
+                probability: 0.9,
+              },
+            ];
+          }
+          if (idx <= 13) {
+            return [
+              {
+                throughSample: cursor,
+                speech: false,
+                levelDb: -60,
+                probability: 0.05,
+              },
+            ];
+          }
+          return [
+            {
+              throughSample: cursor,
+              speech: true,
+              levelDb: -35,
+              probability: 0.85,
+            },
+          ];
+        },
+        close: () => undefined,
+      }),
+    });
+    (worker as unknown as { dictation: boolean }).dictation = true;
+
+    // 4 foreground frames (-20 dBFS), 10 quiet frames (closes & calibrates gate),
+    // then 8 distant-speaker frames (-35 dBFS, 15 dB quieter than foreground).
+    const scriptedFrames = [
+      ...Array.from({ length: 4 }, (_, i) =>
+        new Int16Array(512).fill(3_000 + i),
+      ),
+      ...Array.from({ length: 10 }, () => new Int16Array(512).fill(10)),
+      ...Array.from({ length: 8 }, (_, i) => new Int16Array(512).fill(500 + i)),
+    ];
+    let nextIdx = 0;
+    const input = {
+      waitForFirstFrame: async () => undefined,
+      oldestRetainedAtMs: () => 1_000,
+      firstFrameAtMs: () => 1_000,
+      takeDroppedSamples: () => 0,
+      next: async () => {
+        if (nextIdx >= scriptedFrames.length) return undefined;
+        const data = scriptedFrames[nextIdx++]!;
+        return { data, samplesPerChannel: data.length, sampleRate: 16_000 };
+      },
+      stop: () => undefined,
+    };
+    const controller = new AbortController();
+    await (
+      worker as unknown as { consume(...args: unknown[]): Promise<void> }
+    ).consume(
+      { room: {} },
+      "voice_session_dictation_noise_gate",
+      {},
+      input,
+      { attributes: {} },
+      controller.signal,
+      { input, controller, track: {}, commits: [] },
+    );
+
+    const totalSamples = receivedFrames.reduce((sum, f) => sum + f.length, 0);
+    expect(totalSamples).toBe(scriptedFrames.length * 512);
+    // Foreground speech frames (3000..3003) arrived intact.
+    const markers = receivedFrames.map((f) => f[0]);
+    expect(markers.slice(0, 4)).toEqual([3_000, 3_001, 3_002, 3_003]);
+    // Distant speaker frames (500..507) were completely silenced before ASR.
+    expect(markers.some((m) => m !== undefined && m >= 500 && m <= 507)).toBe(
+      false,
+    );
+    expect(markers.slice(-8).every((m) => m === 0)).toBe(true);
+  });
+
+  it("does not apply foreground-only dictation gating to hardware_control recording sessions", async () => {
+    const receivedFrames: Int16Array[] = [];
+    const client = {
+      claimMediaEpoch: claimEpochs(),
+      reportObservation: vi.fn(async () => ({ status: "accepted" })),
+    };
+    const provider = {
+      open: async () => {
+        let end!: () => void;
+        const done = new Promise<void>((resolve) => {
+          end = resolve;
+        });
+        return {
+          sendPCM: async (frame: Int16Array) => {
+            receivedFrames.push(frame.slice());
+          },
+          finish: async () => {
+            end();
+          },
+          close: async () => {
+            end();
+          },
+          async *events(): AsyncIterable<ASREvent> {
+            await done;
+            yield* [];
+          },
+        };
+      },
+    };
+    const createBargeInVad = vi.fn(async () => undefined);
+    const worker = new VoiceTrackWorker(client as never, provider, undefined, {
+      createBargeInVad,
+    });
+    let sent = false;
+    const input = {
+      waitForFirstFrame: async () => undefined,
+      oldestRetainedAtMs: () => 1_000,
+      firstFrameAtMs: () => 1_000,
+      takeDroppedSamples: () => 0,
+      next: async () => {
+        if (sent) return undefined;
+        sent = true;
+        return {
+          data: new Int16Array(512).fill(450),
+          samplesPerChannel: 512,
+          sampleRate: 16_000,
+        };
+      },
+      stop: () => undefined,
+    };
+    const controller = new AbortController();
+    await (
+      worker as unknown as { consume(...args: unknown[]): Promise<void> }
+    ).consume(
+      { room: {} },
+      "voice_session_recording_multi_speaker",
+      {},
+      input,
+      { attributes: {} },
+      controller.signal,
+      { input, controller, track: {}, commits: [] },
+    );
+
+    expect(createBargeInVad).not.toHaveBeenCalled();
+    expect(receivedFrames).toHaveLength(1);
+    expect(receivedFrames[0]![0]).toBe(450);
   });
 });

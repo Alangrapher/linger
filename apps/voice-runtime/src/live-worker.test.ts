@@ -342,22 +342,24 @@ async function harness(
             async pushPCM(frame: Int16Array) {
               through += 512;
               const marker = frame[Math.floor(frame.length / 2)]!;
+              const speech = [1, 3, 4, 5, 6, 7, 8].includes(marker);
               // Speech markers cover the user, a distant voice and a borderline onset.
               return [
                 {
                   throughSample: through,
-                  speech: [1, 3, 4, 5, 6, 7, 8].includes(marker),
-                  levelDb:
-                    (
-                      {
-                        3: -35,
-                        4: -29,
-                        5: -34,
-                        6: -60,
-                        7: -45,
-                        8: -52,
-                      } as Record<number, number>
-                    )[marker] ?? -20,
+                  speech,
+                  levelDb: speech
+                    ? ((
+                        {
+                          3: -35,
+                          4: -29,
+                          5: -34,
+                          6: -60,
+                          7: -45,
+                          8: -52,
+                        } as Record<number, number>
+                      )[marker] ?? -20)
+                    : -70,
                 },
               ];
             },
@@ -2253,6 +2255,144 @@ describe("LiveVoiceWorker", () => {
     await test.shutdown();
   });
 
+  it("rejects faint uncalibrated speech barely above the ambient noise floor and boosts quiet real foreground speech", async () => {
+    let through = 0;
+    const test = await harness({
+      openDetector: async () => ({
+        async pushPCM(frame: Int16Array) {
+          through += 512;
+          const amplitude = Math.abs(frame[Math.floor(frame.length / 2)]!);
+          if (amplitude <= 180) {
+            return [
+              {
+                throughSample: through,
+                speech: false,
+                levelDb: -46,
+                probability: 0.05,
+              },
+            ];
+          }
+          if (amplitude <= 280) {
+            return [
+              {
+                throughSample: through,
+                speech: true,
+                levelDb: -42,
+                probability: 0.85,
+              },
+            ];
+          }
+          return [
+            {
+              throughSample: through,
+              speech: true,
+              levelDb: -38,
+              probability: 0.9,
+            },
+          ];
+        },
+        close: () => undefined,
+      }),
+    });
+    // 6 frames of -46 dBFS office noise set the ambient SNR floor to -40 dBFS.
+    for (let index = 0; index < 6; index++)
+      test.track.rawFrame(new Int16Array(240).fill(160), 24_000);
+    // 6 frames of -42 dBFS distant chatter (4 dB SNR) stay silenced before calibration.
+    for (let index = 0; index < 6; index++)
+      test.track.rawFrame(new Int16Array(240).fill(260), 24_000);
+    await vi.waitFor(() => expect(test.session().audio).toHaveLength(12));
+    expect(
+      test
+        .session()
+        .audio.every((frame) => frame.every((sample) => sample === 0)),
+    ).toBe(true);
+    // Quiet foreground user at -38 dBFS (amplitude 410, 8 dB SNR) passes and gets leveled.
+    for (let index = 0; index < 8; index++)
+      test.track.rawFrame(new Int16Array(240).fill(410), 24_000);
+    await vi.waitFor(() =>
+      expect(test.session().audio.length).toBeGreaterThanOrEqual(20),
+    );
+    const latest = test.session().audio.at(-1)!;
+    expect(latest[0]).toBeGreaterThan(800);
+    expect(latest[0]).toBeLessThanOrEqual(30_000);
+    await test.shutdown();
+  });
+
+  it("applies the ambient noise floor during uncalibrated playback so distant chatter cannot interrupt", async () => {
+    let through = 0;
+    const test = await harness({
+      openDetector: async () => ({
+        async pushPCM(frame: Int16Array) {
+          through += 512;
+          const amplitude = Math.abs(frame[Math.floor(frame.length / 2)]!);
+          if (amplitude <= 180) {
+            return [
+              {
+                throughSample: through,
+                speech: false,
+                levelDb: -46,
+                probability: 0.05,
+              },
+            ];
+          }
+          if (amplitude <= 280) {
+            return [
+              {
+                throughSample: through,
+                speech: true,
+                levelDb: -42,
+                probability: 0.85,
+              },
+            ];
+          }
+          return [
+            {
+              throughSample: through,
+              speech: true,
+              levelDb: -20,
+              probability: 0.9,
+            },
+          ];
+        },
+        close: () => undefined,
+      }),
+    });
+    // 6 frames of -46 dBFS office noise set the ambient SNR floor to -40 dBFS
+    // while track calibration has not occurred yet.
+    for (let index = 0; index < 6; index++)
+      test.track.rawFrame(new Int16Array(240).fill(160), 24_000);
+    await vi.waitFor(() => expect(test.session().audio).toHaveLength(6));
+
+    // Start an uncalibrated reply playback.
+    await answeredTurn(test);
+    await vi.waitFor(() => expect(test.source().frames).toHaveLength(2));
+    test.source().queued = 400;
+
+    // Sustained -42 dBFS distant chatter (below the -40 dBFS ambient SNR floor)
+    // must not pause playback or leak non-zero audio.
+    const beforeChatter = test.session().audio.length;
+    for (let index = 0; index < 12; index++)
+      test.track.rawFrame(new Int16Array(240).fill(260), 24_000);
+    await vi.waitFor(() =>
+      expect(test.session().audio.length).toBeGreaterThanOrEqual(
+        beforeChatter + 12,
+      ),
+    );
+    expect(test.source().clears).toBe(0);
+    expect(
+      test
+        .session()
+        .audio.slice(beforeChatter)
+        .every((frame) => frame.every((sample) => sample === 0)),
+    ).toBe(true);
+
+    // Real foreground speech (-20 dBFS) pauses playback cleanly.
+    for (let index = 0; index < 10; index++)
+      test.track.rawFrame(new Int16Array(240).fill(3_000), 24_000);
+    await vi.waitFor(() => expect(test.source().clears).toBe(1));
+    await test.shutdown();
+  });
+
   it("keeps an open listening gate continuous across a soft dip without punching mid-word silence", async () => {
     const test = await harness();
     test.track.frame(1);
@@ -2349,6 +2489,46 @@ describe("LiveVoiceWorker", () => {
       await test.shutdown();
     },
   );
+
+  it("bypasses and resets makeup gain after local VAD fails during inference", async () => {
+    const close = vi.fn();
+    let calls = 0;
+    const test = await harness({
+      openDetector: async () => ({
+        pushPCM: async () => {
+          calls += 1;
+          // Frame 1 leaves lastInputLevelDb at -65 dBFS before userLevelDb calibrates.
+          if (calls === 1) {
+            return [
+              {
+                throughSample: 512,
+                speech: false,
+                levelDb: -65,
+                probability: 0.02,
+              },
+            ];
+          }
+          throw new Error("Inference unavailable");
+        },
+        close,
+      }),
+    });
+    test.track.rawFrame(new Int16Array(240).fill(160), 24_000);
+    await vi.waitFor(() => expect(test.session().audio).toHaveLength(1));
+    expect(test.session().audio[0]![0]).toBe(0);
+
+    // Inference throws on frame 2; the flushed pre-roll frame (160) and all
+    // subsequent ungated frames must pass raw without +18 dB makeup gain.
+    test.track.rawFrame(new Int16Array(240).fill(328), 24_000);
+    test.track.rawFrame(new Int16Array(240).fill(328), 24_000);
+    test.track.rawFrame(new Int16Array(240).fill(2_000), 24_000);
+    await vi.waitFor(() => expect(test.session().audio).toHaveLength(5));
+    expect(close).toHaveBeenCalledOnce();
+    expect(test.session().audio.map((frame) => frame[0])).toEqual([
+      0, 160, 328, 328, 2_000,
+    ]);
+    await test.shutdown();
+  });
 
   it("sends silence after a moment of local quiet and the held onset when speech resumes", async () => {
     const test = await harness();

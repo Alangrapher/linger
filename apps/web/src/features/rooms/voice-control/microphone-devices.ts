@@ -57,8 +57,16 @@ export class VoiceMicrophoneError extends Error {
 
 const voiceMediaAbortRetryDelaysMs = [0, 120, 240] as const;
 
-/** The one set of audio constraints every voice input opens with. */
-export const voiceMicrophoneConstraints = {
+export interface VoiceMicrophoneConstraints {
+  readonly autoGainControl: boolean;
+  readonly channelCount: number;
+  readonly echoCancellation: boolean;
+  readonly noiseSuppression: boolean;
+  readonly voiceIsolation: boolean;
+}
+
+/** The default audio constraints for multi-speaker capture (Meeting Recording). */
+export const voiceMicrophoneConstraints: VoiceMicrophoneConstraints = {
   autoGainControl: true,
   channelCount: 1,
   echoCancellation: true,
@@ -66,6 +74,17 @@ export const voiceMicrophoneConstraints = {
   // Keep one clean WebRTC APM/AEC pipeline instead of stacking OS voice
   // isolation (livekit-client's default) on top of browser echo cancellation.
   voiceIsolation: false,
+} as const;
+
+/**
+ * Single-speaker Voice Mode constraints (`chat_dictation` and `chat_live`).
+ * Disables WebRTC AGC so pauses between turns do not pump distant room
+ * speakers up into the runtime's foreground level gate; quiet foreground
+ * microphones are leveled post-gate in Voice Runtime instead.
+ */
+export const voiceModeMicrophoneConstraints: VoiceMicrophoneConstraints = {
+  ...voiceMicrophoneConstraints,
+  autoGainControl: false,
 } as const;
 
 /**

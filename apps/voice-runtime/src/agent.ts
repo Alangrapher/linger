@@ -102,6 +102,11 @@ export default defineAgent({
         onRecovery,
       });
     }
+    if (dictation) {
+      // Warm Silero ahead of track subscription so foreground gating is ready
+      // for every chat_dictation session, with or without Local TTS.
+      SileroSpeechActivityDetector.prewarm();
+    }
     let dictationTts: DictationTtsController | undefined;
     if (
       dictation &&
@@ -123,7 +128,6 @@ export default defineAgent({
             }
           : undefined;
       if (ttsRelay) {
-        SileroSpeechActivityDetector.prewarm();
         const encoder = new TextEncoder();
         const voiceSessionId = ctx.job.room?.name
           ? voiceSessionFromRoom(ctx.job.room.name)

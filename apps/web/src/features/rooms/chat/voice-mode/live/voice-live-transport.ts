@@ -22,6 +22,7 @@ import type {
   VoiceModeEvent,
   VoiceModeMicrophone,
 } from "../voice-mode-controller";
+import { voiceModeMicrophoneConstraints } from "@/features/rooms/voice-control/microphone-devices";
 import { openVoiceMicrophone } from "@/features/rooms/voice-control/voice-media-connection";
 import {
   acquireVoiceMicrophone,
@@ -200,7 +201,12 @@ export async function openVoiceLive(input: {
     closeAbandonedVoiceSession(client, creating, () => !live());
     const livekit = await livekitModulePromise;
     const { Room, RoomEvent, Track } = livekit;
-    const creatingTrack = openVoiceMicrophone(livekit, input.deviceId, signal);
+    const creatingTrack = openVoiceMicrophone(
+      livekit,
+      input.deviceId,
+      signal,
+      voiceModeMicrophoneConstraints,
+    );
     void creatingTrack.then(
       (created) => {
         if (closed || signal.aborted) created.stop();

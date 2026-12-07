@@ -1,5 +1,7 @@
 import { createRequire } from "node:module";
 
+import { frameLevelDb } from "./foreground-audio.js";
+
 const requireNative = createRequire(import.meta.url);
 let prewarmed: Promise<SpeechActivityDetector> | undefined;
 
@@ -107,7 +109,7 @@ export class SileroSpeechActivityDetector implements SpeechActivityDetector {
       observations.push({
         throughSample: this.throughSample,
         speech: this.speech,
-        levelDb: levelDb(this.window),
+        levelDb: frameLevelDb(this.window),
         probability,
       });
       this.pending = 0;
@@ -121,10 +123,4 @@ export class SileroSpeechActivityDetector implements SpeechActivityDetector {
     this.window.fill(0);
     this.model.reset();
   }
-}
-
-function levelDb(window: Int16Array) {
-  let sum = 0;
-  for (const sample of window) sum += sample * sample;
-  return 10 * Math.log10(Math.max(sum / window.length, 1) / 32_768 ** 2);
 }

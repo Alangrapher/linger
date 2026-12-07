@@ -2,6 +2,7 @@ import { asError } from "@linger/service-kit";
 
 import type { ASREvent, ASRProvider, ASRStream } from "./asr.js";
 import { ASREventQueue } from "./event-queue.js";
+import { frameLevelDb } from "./foreground-audio.js";
 import {
   SileroSpeechActivityDetector,
   type SpeechActivity,
@@ -200,7 +201,7 @@ export class RmsSpeechActivityDetector implements SpeechActivityDetector {
       this.pending += count;
       offset += count;
       if (this.pending < this.window.length) continue;
-      const db = windowLevelDb(this.window);
+      const db = frameLevelDb(this.window);
       this.speech =
         db >= (this.speech ? RMS_SPEECH_HOLD_DB : RMS_SPEECH_ONSET_DB);
       this.throughSample += this.window.length;
@@ -1349,10 +1350,4 @@ function concatInt16(chunks: readonly Int16Array[], totalLength: number) {
 
 function samplesToMs(samples: number): number {
   return Math.round(samples / SAMPLES_PER_MS);
-}
-
-function windowLevelDb(window: Int16Array): number {
-  let sum = 0;
-  for (const sample of window) sum += sample * sample;
-  return 10 * Math.log10(Math.max(sum / window.length, 1) / 32_768 ** 2);
 }

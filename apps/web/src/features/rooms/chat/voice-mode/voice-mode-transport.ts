@@ -29,6 +29,7 @@ import {
   describeVoiceAsrFailure,
   resolveVoiceAsrFailureTerminal,
 } from "@/features/rooms/voice-control/voice-asr-failure";
+import { voiceModeMicrophoneConstraints } from "@/features/rooms/voice-control/microphone-devices";
 import {
   bounded,
   openVoiceMicrophone,
@@ -186,7 +187,12 @@ export async function openVoiceMode(input: {
     // Start the real browser microphone while TeamHub provisions the session.
     // Its track can then publish as soon as the credential and Room are ready,
     // instead of adding getUserMedia latency after both network round trips.
-    const opening = openVoiceMicrophone(livekit, input.deviceId, signal);
+    const opening = openVoiceMicrophone(
+      livekit,
+      input.deviceId,
+      signal,
+      voiceModeMicrophoneConstraints,
+    );
     void opening.then(
       (opened) => {
         if (closed || signal.aborted) opened.stop();

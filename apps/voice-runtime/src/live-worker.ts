@@ -38,6 +38,7 @@ import {
   type LiveTool,
 } from "./live-session.js";
 import { TaskTracker, type TaskUpdate } from "./live-tasks.js";
+import { AmbientNoiseFloor, ForegroundMakeupGain } from "./foreground-audio.js";
 import {
   eventId,
   reportVoiceObservationWithRetry,
@@ -657,6 +658,8 @@ export class LiveVoiceWorker {
   private turnLevels: number[] = [];
   /** True once the current track has completed its opening speech calibration. */
   private trackCalibrated = false;
+  private readonly noiseFloor = new AmbientNoiseFloor();
+  private readonly makeupGain = new ForegroundMakeupGain();
   private lastInputLevelDb?: number;
   private lastSpeechThresholdDb?: number;
   /** The last window was the user's speech. */
@@ -915,6 +918,8 @@ export class LiveVoiceWorker {
       this.userLevelDb = undefined;
       this.turnLevels = [];
       this.trackCalibrated = false;
+      this.noiseFloor.reset();
+      this.makeupGain.reset();
     }
     this.userSpeaking = false;
     this.rejectedSpeech = false;
@@ -2837,10 +2842,17 @@ export class LiveVoiceWorker {
   ): Promise<boolean> {
     if (this.muted) return false;
     if (!this.gated) {
+      const referenceLevelDb = this.detector
+        ? (this.userLevelDb ?? this.lastInputLevelDb)
+        : undefined;
       for (const held of this.preRoll.splice(0))
-        await session.appendAudio(held);
+        await session.appendAudio(
+          this.detector ? this.makeupGain.apply(held, referenceLevelDb) : held,
+        );
       this.preRollHeld = 0;
-      await session.appendAudio(frame);
+      await session.appendAudio(
+        this.detector ? this.makeupGain.apply(frame, referenceLevelDb) : frame,
+      );
       return true;
     }
     if (!this.rejectedSpeech) this.bufferPreRoll(frame);
@@ -2868,6 +2880,7 @@ export class LiveVoiceWorker {
     } catch {
       this.detector.close();
       this.detector = undefined;
+      this.makeupGain.reset();
       // Without local VAD the microphone is never gated.
       this.gated = false;
       return;
@@ -3096,11 +3109,13 @@ export class LiveVoiceWorker {
     { speech, levelDb }: SpeechActivity,
     playback?: Reply,
   ): { speech: boolean; baseSpeech: boolean } {
+    if (!playback && !speech) this.noiseFloor.observeNonSpeech(levelDb);
     const learned = this.userLevelDb;
     const useRelativeThreshold = learned !== undefined && this.trackCalibrated;
+    const floorDb = this.noiseFloor.floorThresholdDb(faintestSpeechDb);
     const baseThreshold = Math.max(
-      faintestSpeechDb,
-      useRelativeThreshold ? learned - otherSpeakerDb : faintestSpeechDb,
+      floorDb,
+      useRelativeThreshold ? learned - otherSpeakerDb : floorDb,
     );
     // Keep the tails of established speech or a short near-level word that has
     // already sustained foreground energy. A single transient or borderline

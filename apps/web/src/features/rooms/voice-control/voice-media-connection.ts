@@ -13,6 +13,7 @@ import {
   openBoundMicrophone,
   retryOnVoiceMediaAbort,
   voiceMicrophoneConstraints,
+  type VoiceMicrophoneConstraints,
 } from "./microphone-devices";
 import { translate } from "@/i18n/language";
 import { recordingMessages as m } from "./recording.messages";
@@ -32,12 +33,13 @@ export function openVoiceMicrophone(
   livekit: LiveKit,
   deviceId: string | undefined,
   signal: AbortSignal,
+  constraints: VoiceMicrophoneConstraints = voiceMicrophoneConstraints,
 ) {
   const opening = retryOnVoiceMediaAbort(
     () =>
       openBoundMicrophone(deviceId, (device) =>
         livekit.createLocalAudioTrack({
-          ...voiceMicrophoneConstraints,
+          ...constraints,
           deviceId: device,
         }),
       ),

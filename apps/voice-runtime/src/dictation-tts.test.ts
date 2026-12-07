@@ -932,16 +932,16 @@ describe("DictationBargeInGate", () => {
     };
   }
 
-  it("passes frames directly when idle, rejects quiet echo during playback, and flushes 440 ms pre-roll on foreground barge-in", async () => {
+  it("admits foreground listening speech after 64 ms onset, rejects quiet echo during playback, and flushes pre-roll on foreground barge-in", async () => {
     let playing = false;
     let bargeInCount = 0;
     let sampleCursor = 0;
 
     // Script:
     // frames 0..3 (idle): user calibrates at -20 dBFS
-    // frames 4..7 (idle quiet): completes track calibration
-    // frames 8..13 (playing): quiet speaker echo at -38 dBFS (18 dB below user -> rejected!)
-    // frames 14..23 (playing): foreground user speech at -21 dBFS (within 12 dB -> triggers barge-in!)
+    // frames 4..12 (idle quiet, 288 ms): completes track calibration
+    // frames 13..18 (playing): quiet speaker echo at -38 dBFS (18 dB below user -> rejected!)
+    // frames 19..28 (playing): foreground user speech at -21 dBFS (within 10 dB -> triggers barge-in!)
     const detector = makeStubDetector((frameIdx) => {
       sampleCursor += 512;
       if (frameIdx <= 3) {
@@ -954,7 +954,7 @@ describe("DictationBargeInGate", () => {
           },
         ];
       }
-      if (frameIdx <= 7) {
+      if (frameIdx <= 12) {
         return [
           {
             throughSample: sampleCursor,
@@ -964,7 +964,7 @@ describe("DictationBargeInGate", () => {
           },
         ];
       }
-      if (frameIdx <= 13) {
+      if (frameIdx <= 18) {
         return [
           {
             throughSample: sampleCursor,
@@ -995,16 +995,22 @@ describe("DictationBargeInGate", () => {
 
     const makeFrame = (marker: number) => new Int16Array(512).fill(marker);
 
-    // Calibrate during idle listening: frames pass through unchanged.
-    for (let i = 0; i <= 7; i += 1) {
-      const out = await gate.processFrame(makeFrame(100 + i));
-      expect(out).toHaveLength(1);
-      expect(out[0]![0]).toBe(100 + i);
+    // Calibrate during idle listening: opening foreground speech confirms after
+    // two 32 ms windows (64 ms), flushing frame 0 intact with 1:1 sample count,
+    // and the 9th quiet window (288 ms) closes the gate and locks calibration.
+    const idleMarkers: number[] = [];
+    for (let i = 0; i <= 12; i += 1) {
+      const marker = i <= 3 ? 100 + i : 20 + i;
+      const out = await gate.processFrame(makeFrame(marker));
+      for (const chunk of out) idleMarkers.push(chunk[0]!);
     }
+    expect(idleMarkers).toEqual([
+      100, 101, 102, 103, 24, 25, 26, 27, 28, 29, 30, 31, 0,
+    ]);
 
     // Start TTS playback: echo frames must be silenced and never trigger barge-in.
     playing = true;
-    for (let i = 8; i <= 13; i += 1) {
+    for (let i = 13; i <= 18; i += 1) {
       const out = await gate.processFrame(makeFrame(200 + i));
       for (const chunk of out) {
         expect(chunk[0]).toBe(0);
@@ -1013,11 +1019,11 @@ describe("DictationBargeInGate", () => {
     expect(bargeInCount).toBe(0);
 
     // Foreground user speaks over playback: should trigger barge-in and flush
-    // the buffered pre-roll frames (non-zero markers 314..) into ASR!
+    // the buffered pre-roll frames (non-zero markers 319..) into ASR!
     const flushedMarkers: number[] = [];
     let totalInSamples = 0;
     let totalOutSamples = 0;
-    for (let i = 14; i <= 23; i += 1) {
+    for (let i = 19; i <= 28; i += 1) {
       const input = makeFrame(300 + i);
       totalInSamples += input.length;
       const out = await gate.processFrame(input);
@@ -1033,9 +1039,9 @@ describe("DictationBargeInGate", () => {
     expect(playing).toBe(false);
     // Exact 1:1 sample preservation across gating + pre-roll flush.
     expect(totalOutSamples).toBe(totalInSamples);
-    // Opening syllable (marker 314) was preserved via pre-roll and never clipped!
-    expect(flushedMarkers[0]).toBe(314);
-    expect(flushedMarkers[flushedMarkers.length - 1]).toBe(323);
+    // Opening syllable (marker 319) was preserved via pre-roll and never clipped!
+    expect(flushedMarkers[0]).toBe(319);
+    expect(flushedMarkers[flushedMarkers.length - 1]).toBe(328);
   });
 
   it("recovers from loud speaker echo via two-stage pause + echo-RTT guard without canceling TTS or leaking echo to ASR", async () => {
@@ -1048,10 +1054,10 @@ describe("DictationBargeInGate", () => {
 
     // Script:
     // frames 0..3: user calibrates at -20 dBFS
-    // frames 4..7: quiet completes calibration
-    // frames 8..17: loud speaker echo (-21 dBFS, prob 0.92) leaks past AEC until playback pauses!
-    //   Once paused, speaker echo dies out after 2 in-flight frames (frames 15..16),
-    //   then frames 17..35 are quiet -> must RESUME playback, never cancel, and emit ONLY silence!
+    // frames 4..12: 288 ms quiet completes calibration
+    // frames 13..22: loud speaker echo (-21 dBFS, prob 0.92) leaks past AEC until playback pauses!
+    //   Once paused, speaker echo dies out after 2 in-flight frames,
+    //   then remaining frames are quiet -> must RESUME playback, never cancel, and emit ONLY silence!
     let pausedAtFrame: number | undefined;
     const detector = makeStubDetector((frameIdx) => {
       sampleCursor += 512;
@@ -1065,7 +1071,7 @@ describe("DictationBargeInGate", () => {
           },
         ];
       }
-      if (frameIdx <= 7) {
+      if (frameIdx <= 12) {
         return [
           {
             throughSample: sampleCursor,
@@ -1118,16 +1124,16 @@ describe("DictationBargeInGate", () => {
 
     const makeFrame = (marker: number) => new Int16Array(512).fill(marker);
 
-    for (let i = 0; i <= 7; i += 1) {
+    for (let i = 0; i <= 12; i += 1) {
       currentFrameIdx = i;
-      await gate.processFrame(makeFrame(100 + i));
+      await gate.processFrame(makeFrame(i <= 3 ? 100 + i : 20 + i));
     }
 
     playing = true;
     let totalInSamples = 0;
     let totalOutSamples = 0;
     let nonZeroLeaked = 0;
-    for (let i = 8; i <= 35; i += 1) {
+    for (let i = 13; i <= 40; i += 1) {
       currentFrameIdx = i;
       const input = makeFrame(200 + i);
       totalInSamples += input.length;
@@ -1167,7 +1173,7 @@ describe("DictationBargeInGate", () => {
           },
         ];
       }
-      if (frameIdx <= 7) {
+      if (frameIdx <= 12) {
         return [
           {
             throughSample: sampleCursor,
@@ -1206,15 +1212,15 @@ describe("DictationBargeInGate", () => {
 
     const makeFrame = (marker: number) => new Int16Array(512).fill(marker);
 
-    for (let i = 0; i <= 7; i += 1) {
-      await gate.processFrame(makeFrame(100 + i));
+    for (let i = 0; i <= 12; i += 1) {
+      await gate.processFrame(makeFrame(i <= 3 ? 100 + i : 20 + i));
     }
 
     playing = true;
     const flushedMarkers: number[] = [];
     let totalInSamples = 0;
     let totalOutSamples = 0;
-    for (let i = 8; i <= 30; i += 1) {
+    for (let i = 13; i <= 35; i += 1) {
       const input = makeFrame(300 + i);
       totalInSamples += input.length;
       const out = await gate.processFrame(input);
@@ -1230,9 +1236,9 @@ describe("DictationBargeInGate", () => {
     expect(bargeInCount).toBe(1);
     expect(playing).toBe(false);
     expect(totalOutSamples).toBe(totalInSamples);
-    // Opening frame (308) survived the entire pause + echo guard + confirm window!
-    expect(flushedMarkers[0]).toBe(308);
-    expect(flushedMarkers[flushedMarkers.length - 1]).toBe(330);
+    // Opening frame (313) survived the entire pause + echo guard + confirm window!
+    expect(flushedMarkers[0]).toBe(313);
+    expect(flushedMarkers[flushedMarkers.length - 1]).toBe(335);
   });
 
   it("rejects quiet echo when playback starts before the user has calibrated the mic", async () => {
@@ -1265,6 +1271,657 @@ describe("DictationBargeInGate", () => {
       }
     }
     expect(bargeInCount).toBe(0);
+  });
+
+  it("silences distant room speakers during idle listening while preserving foreground speech and opening consonants", async () => {
+    let sampleCursor = 0;
+    // Script (512 samples = 32 ms per frame):
+    // 0: unvoiced opening consonant /s/ (-36 dBFS, speech=false) -> held in pre-roll
+    // 1..4: foreground user speech (-20 dBFS, speech=true) -> confirms at frame 2, flushes consonant 0..4
+    // 5..14: 10 quiet windows (320 ms >= 288 ms) -> closes gate and calibrates user at -20 dBFS
+    // 15..24: distant coworker (-34 dBFS, with one brief -28 dBFS vowel peak at frame 19) -> 100% silenced
+    // 25: unvoiced consonant for turn 2 (-36 dBFS, speech=false) -> held in pre-roll
+    // 26..29: foreground user turn 2 (-22 dBFS, speech=true) -> reopens gate, flushes consonant + turn 2
+    const detector = makeStubDetector((frameIdx) => {
+      sampleCursor += 512;
+      if (frameIdx === 0 || frameIdx === 25) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: false,
+            levelDb: -36,
+            probability: 0.2,
+          },
+        ];
+      }
+      if (frameIdx >= 1 && frameIdx <= 4) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -20,
+            probability: 0.9,
+          },
+        ];
+      }
+      if (frameIdx >= 5 && frameIdx <= 14) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: false,
+            levelDb: -62,
+            probability: 0.04,
+          },
+        ];
+      }
+      if (frameIdx >= 15 && frameIdx <= 24) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: frameIdx === 19 ? -28 : -34,
+            probability: 0.85,
+          },
+        ];
+      }
+      return [
+        {
+          throughSample: sampleCursor,
+          speech: true,
+          levelDb: -22,
+          probability: 0.9,
+        },
+      ];
+    });
+
+    const gate = new DictationBargeInGate({ detector });
+    const makeFrame = (amplitude: number) =>
+      new Int16Array(512).fill(amplitude);
+
+    let totalInSamples = 0;
+    const emitted: Int16Array[] = [];
+    for (let i = 0; i <= 29; i += 1) {
+      // Opening consonants have realistic amplitude (~520 = -36 dBFS);
+      // quiet windows are digital quiet (~10 = -70 dBFS);
+      // distant speaker frames carry distinct markers 600..609;
+      // foreground frames carry markers 3000+i.
+      const value =
+        i === 0
+          ? 520
+          : i === 25
+            ? 525
+            : i >= 5 && i <= 14
+              ? 10
+              : i >= 15 && i <= 24
+                ? 600 + (i - 15)
+                : 3_000 + i;
+      const input = makeFrame(value);
+      totalInSamples += input.length;
+      emitted.push(...(await gate.processFrame(input)));
+    }
+    emitted.push(...gate.drainTrailing());
+
+    const totalOutSamples = emitted.reduce(
+      (sum, chunk) => sum + chunk.length,
+      0,
+    );
+    expect(totalOutSamples).toBe(totalInSamples);
+
+    const markers = emitted.map((chunk) => chunk[0]!);
+    // Opening consonant (520) and turn 1 foreground speech (3001..3004) passed intact.
+    expect(markers.slice(0, 5)).toEqual([520, 3_001, 3_002, 3_003, 3_004]);
+    // Distant speaker frames (600..609), including the single-window -28 dBFS spike, never leaked.
+    expect(markers.some((m) => m >= 600 && m <= 609)).toBe(false);
+    expect(markers.slice(15, 25).every((m) => m === 0)).toBe(true);
+    // Turn 2 opening consonant (525) and foreground speech (3026..3029) passed intact.
+    expect(markers.slice(25, 30)).toEqual([525, 3_026, 3_027, 3_028, 3_029]);
+  });
+
+  it("rejects faint distant chatter above room noise even before foreground calibration", async () => {
+    let sampleCursor = 0;
+    // 0..5: office ambient noise floor at -46 dBFS (non-speech) -> sets ambient SNR gate to -40 dBFS
+    // 6..11: distant speaker at -42 dBFS before user has ever spoken -> rejected and never calibrates!
+    // 12..15: foreground user at -22 dBFS -> admitted cleanly
+    const detector = makeStubDetector((frameIdx) => {
+      sampleCursor += 512;
+      if (frameIdx <= 5) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: false,
+            levelDb: -46,
+            probability: 0.05,
+          },
+        ];
+      }
+      if (frameIdx <= 11) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -42,
+            probability: 0.85,
+          },
+        ];
+      }
+      return [
+        {
+          throughSample: sampleCursor,
+          speech: true,
+          levelDb: -22,
+          probability: 0.9,
+        },
+      ];
+    });
+
+    const gate = new DictationBargeInGate({ detector });
+    const emitted: Int16Array[] = [];
+    for (let i = 0; i <= 15; i += 1) {
+      const value = i <= 5 ? 160 : i <= 11 ? 260 + i : 2_600 + i;
+      emitted.push(
+        ...(await gate.processFrame(new Int16Array(512).fill(value))),
+      );
+    }
+    emitted.push(...gate.drainTrailing());
+
+    const markers = emitted.map((chunk) => chunk[0]!);
+    expect(markers.slice(0, 12).every((m) => m === 0)).toBe(true);
+    expect(markers.slice(12, 16)).toEqual([2_612, 2_613, 2_614, 2_615]);
+  });
+
+  it("levels admitted quiet foreground speech with post-gate makeup gain without amplifying gated noise", async () => {
+    let sampleCursor = 0;
+    // Quiet USB mic: foreground user at -40 dBFS (amplitude 328), room quiet at -68 dBFS,
+    // distant speaker at -54 dBFS (below -50 dBFS floor).
+    const detector = makeStubDetector((frameIdx) => {
+      sampleCursor += 512;
+      if (frameIdx <= 5) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -40,
+            probability: 0.9,
+          },
+        ];
+      }
+      if (frameIdx <= 15) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: false,
+            levelDb: -68,
+            probability: 0.02,
+          },
+        ];
+      }
+      return [
+        {
+          throughSample: sampleCursor,
+          speech: true,
+          levelDb: -54,
+          probability: 0.85,
+        },
+      ];
+    });
+
+    const gate = new DictationBargeInGate({ detector });
+    const emitted: Int16Array[] = [];
+    for (let i = 0; i <= 20; i += 1) {
+      const amplitude = i <= 5 ? 328 : i <= 15 ? 12 : 65;
+      emitted.push(
+        ...(await gate.processFrame(new Int16Array(512).fill(amplitude))),
+      );
+    }
+    emitted.push(...gate.drainTrailing());
+
+    // Admitted foreground frames were boosted well above raw 328 without clipping.
+    expect(emitted[5]![0]).toBeGreaterThan(1_000);
+    expect(emitted[5]![0]).toBeLessThanOrEqual(30_000);
+    // Distant speaker frames (16..20) remained pure digital zero.
+    expect(emitted.slice(16, 21).every((chunk) => chunk[0] === 0)).toBe(true);
+  });
+
+  it("allows calibrated quiet microphones (-40 dBFS) to barge in during TTS playback while rejecting quieter echo", async () => {
+    let playing = false;
+    let pauseCount = 0;
+    let bargeInCount = 0;
+    let sampleCursor = 0;
+
+    // Script (512 samples = 32 ms):
+    // 0..3: quiet USB mic user calibrates at -40 dBFS (amplitude 328)
+    // 4..12: 9 quiet windows (288 ms) lock track calibration at -40 dBFS
+    // 13..18 (playing): quiet speaker echo at -54 dBFS (below -50 dBFS floor) -> rejected
+    // 19..40 (playing): calibrated user speaks at -40 dBFS -> pauses and confirms barge-in
+    const detector = makeStubDetector((frameIdx) => {
+      sampleCursor += 512;
+      if (frameIdx <= 3) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -40,
+            probability: 0.9,
+          },
+        ];
+      }
+      if (frameIdx <= 12) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: false,
+            levelDb: -68,
+            probability: 0.02,
+          },
+        ];
+      }
+      if (frameIdx <= 18) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -54,
+            probability: 0.85,
+          },
+        ];
+      }
+      return [
+        {
+          throughSample: sampleCursor,
+          speech: true,
+          levelDb: -40,
+          probability: 0.9,
+        },
+      ];
+    });
+
+    const gate = new DictationBargeInGate({
+      detector,
+      isPlaybackActive: () => playing,
+      onPause: () => {
+        pauseCount += 1;
+        return true;
+      },
+      onBargeIn: () => {
+        bargeInCount += 1;
+        playing = false;
+      },
+    });
+
+    for (let i = 0; i <= 12; i += 1) {
+      await gate.processFrame(new Int16Array(512).fill(i <= 3 ? 328 : 12));
+    }
+
+    playing = true;
+    for (let i = 13; i <= 18; i += 1) {
+      const out = await gate.processFrame(new Int16Array(512).fill(65));
+      for (const chunk of out) expect(chunk[0]).toBe(0);
+    }
+    expect(pauseCount).toBe(0);
+    expect(bargeInCount).toBe(0);
+
+    let totalInSamples = 0;
+    let totalOutSamples = 0;
+    const admittedAmplitudes: number[] = [];
+    for (let i = 19; i <= 40; i += 1) {
+      const input = new Int16Array(512).fill(328);
+      totalInSamples += input.length;
+      const out = await gate.processFrame(input);
+      for (const chunk of out) {
+        totalOutSamples += chunk.length;
+        if (chunk[0] !== 0) admittedAmplitudes.push(chunk[0]!);
+      }
+    }
+    for (const chunk of gate.drainTrailing()) totalOutSamples += chunk.length;
+
+    expect(pauseCount).toBe(1);
+    expect(bargeInCount).toBe(1);
+    expect(playing).toBe(false);
+    expect(totalOutSamples).toBe(totalInSamples);
+    // All 22 barge-in frames (19..40) flushed intact and leveled by makeup gain.
+    expect(admittedAmplitudes).toHaveLength(22);
+    expect(admittedAmplitudes.at(-1)).toBeGreaterThan(1_000);
+    expect(admittedAmplitudes.at(-1)).toBeLessThanOrEqual(30_000);
+  });
+
+  it("does not lock calibration prematurely on a 32 ms pause after a loud opening burst", async () => {
+    let sampleCursor = 0;
+    // 0..2: 96 ms loud throat clear / exclamation at -14 dBFS
+    // 3: 32 ms quiet pause at -62 dBFS (must NOT lock calibration at -14 dBFS)
+    // 4..15: normal foreground speech at -25 dBFS (must all pass and pull calibration to -25 dBFS)
+    // 16..30: 480 ms quiet completes turn calibration around -25 dBFS
+    // 31..36: distant speaker at -38 dBFS (13 dB below -25 dBFS) -> rejected
+    // 37..40: normal user turn 2 at -25 dBFS -> admitted
+    const detector = makeStubDetector((frameIdx) => {
+      sampleCursor += 512;
+      if (frameIdx <= 2) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -14,
+            probability: 0.95,
+          },
+        ];
+      }
+      if (frameIdx === 3 || (frameIdx >= 16 && frameIdx <= 30)) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: false,
+            levelDb: -62,
+            probability: 0.03,
+          },
+        ];
+      }
+      if (frameIdx <= 15 || frameIdx >= 37) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -25,
+            probability: 0.9,
+          },
+        ];
+      }
+      return [
+        {
+          throughSample: sampleCursor,
+          speech: true,
+          levelDb: -38,
+          probability: 0.85,
+        },
+      ];
+    });
+
+    const gate = new DictationBargeInGate({ detector });
+    const emitted: Int16Array[] = [];
+    for (let i = 0; i <= 40; i += 1) {
+      const value =
+        i === 3 || (i >= 16 && i <= 30)
+          ? 10
+          : i >= 31 && i <= 36
+            ? 410 + (i - 31)
+            : 2_000 + i;
+      emitted.push(
+        ...(await gate.processFrame(new Int16Array(512).fill(value))),
+      );
+    }
+    emitted.push(...gate.drainTrailing());
+
+    const markers = emitted.map((chunk) => chunk[0]!);
+    // Every -25 dBFS frame after the 32 ms pause was admitted (never muted).
+    expect(markers.slice(4, 16).every((m) => m >= 2_004)).toBe(true);
+    // Distant -38 dBFS speech was silenced after the turn calibrated at -25 dBFS.
+    expect(markers.slice(31, 37).every((m) => m === 0)).toBe(true);
+    // Follow-up -25 dBFS user speech reopens the gate cleanly.
+    expect(markers.slice(37, 41).every((m) => m >= 2_037)).toBe(true);
+  });
+
+  it("adapts listening calibration downward immediately from admitted speech tails", async () => {
+    let sampleCursor = 0;
+    // 0..5: loud Turn 1 at -16 dBFS
+    // 6..20: 480 ms quiet locks calibration at -16 dBFS (baseThreshold = -26 dBFS)
+    // 21..23: Turn 2 starts at -24 dBFS (admitted via baseSpeech)
+    // 24..33: user leans back to -28 dBFS (admitted via followTail hysteresis, not baseSpeech)
+    // 34..48: 480 ms quiet adapts calibration downward immediately to -28 dBFS
+    // 49..53: Turn 3 at -28 dBFS must reopen cleanly instead of staying locked out
+    const detector = makeStubDetector((frameIdx) => {
+      sampleCursor += 512;
+      if (frameIdx <= 5) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -16,
+            probability: 0.95,
+          },
+        ];
+      }
+      if (
+        (frameIdx >= 6 && frameIdx <= 20) ||
+        (frameIdx >= 34 && frameIdx <= 48)
+      ) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: false,
+            levelDb: -62,
+            probability: 0.03,
+          },
+        ];
+      }
+      if (frameIdx <= 23) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -24,
+            probability: 0.9,
+          },
+        ];
+      }
+      return [
+        {
+          throughSample: sampleCursor,
+          speech: true,
+          levelDb: -28,
+          probability: 0.9,
+        },
+      ];
+    });
+
+    const gate = new DictationBargeInGate({ detector });
+    const emitted: Int16Array[] = [];
+    for (let i = 0; i <= 53; i += 1) {
+      const value =
+        (i >= 6 && i <= 20) || (i >= 34 && i <= 48) ? 10 : 1_300 + i;
+      emitted.push(
+        ...(await gate.processFrame(new Int16Array(512).fill(value))),
+      );
+    }
+    emitted.push(...gate.drainTrailing());
+
+    const markers = emitted.map((chunk) => chunk[0]!);
+    // Turn 3 frames (49..53) at -28 dBFS passed (not muted at -26 dBFS).
+    expect(markers.slice(49, 54).every((m) => m >= 1_349)).toBe(true);
+  });
+
+  it("clears partial turn level samples across long pauses so isolated loud bursts cannot calibrate the gate", async () => {
+    let sampleCursor = 0;
+    // Three isolated 32 ms loud bursts (-10 dBFS, rejected by the 64 ms onset gate)
+    // separated by 480 ms quiet pauses (frames 0, 16, 32) must not accumulate into
+    // a locked -10 dBFS calibration before normal -26 dBFS speech starts at frame 48.
+    const burstFrames = new Set([0, 16, 32]);
+    const detector = makeStubDetector((frameIdx) => {
+      sampleCursor += 512;
+      if (burstFrames.has(frameIdx)) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: true,
+            levelDb: -10,
+            probability: 0.95,
+          },
+        ];
+      }
+      if (frameIdx < 48) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: false,
+            levelDb: -62,
+            probability: 0.03,
+          },
+        ];
+      }
+      return [
+        {
+          throughSample: sampleCursor,
+          speech: true,
+          levelDb: -26,
+          probability: 0.9,
+        },
+      ];
+    });
+
+    const gate = new DictationBargeInGate({ detector });
+    const emitted: Int16Array[] = [];
+    for (let i = 0; i <= 52; i += 1) {
+      const value = burstFrames.has(i) ? 8_000 : i < 48 ? 10 : 2_000 + i;
+      emitted.push(
+        ...(await gate.processFrame(new Int16Array(512).fill(value))),
+      );
+    }
+    emitted.push(...gate.drainTrailing());
+
+    const markers = emitted.map((chunk) => chunk[0]!);
+    // Isolated 32 ms bursts stayed gated; normal -26 dBFS speech passed intact.
+    expect(markers.slice(0, 48).every((m) => m === 0)).toBe(true);
+    expect(markers.slice(48, 53).every((m) => m >= 2_048)).toBe(true);
+  });
+
+  it("preserves multi-window unvoiced opening consonants longer than 64 ms while still flushing pure quiet", async () => {
+    // Part 1: 4 consecutive 32 ms (128 ms) unvoiced /s/ fricatives at -36 dBFS,
+    // followed by voiced foreground vowel at -20 dBFS.
+    let sampleCursor = 0;
+    const detector32 = makeStubDetector((frameIdx) => {
+      sampleCursor += 512;
+      if (frameIdx <= 3) {
+        return [
+          {
+            throughSample: sampleCursor,
+            speech: false,
+            levelDb: -36,
+            probability: 0.18,
+          },
+        ];
+      }
+      return [
+        {
+          throughSample: sampleCursor,
+          speech: true,
+          levelDb: -20,
+          probability: 0.92,
+        },
+      ];
+    });
+
+    const gate32 = new DictationBargeInGate({ detector: detector32 });
+    const emitted32: Int16Array[] = [];
+    for (let i = 0; i <= 6; i += 1) {
+      const value = i <= 3 ? 520 + i : 3_000 + i;
+      emitted32.push(
+        ...(await gate32.processFrame(new Int16Array(512).fill(value))),
+      );
+    }
+    emitted32.push(...gate32.drainTrailing());
+    expect(emitted32.map((chunk) => chunk[0])).toEqual([
+      520, 521, 522, 523, 3_004, 3_005, 3_006,
+    ]);
+
+    // Part 2: Real 20 ms (320-sample) TrackAudioInput cadence buffering 512-sample
+    // Silero windows: 6 frames (120 ms) of unvoiced /s/ followed by 5 voiced frames.
+    let bufferedSamples = 0;
+    let through20 = 0;
+    let totalIn20 = 0;
+    const detector20: SpeechActivityDetector = {
+      async pushPCM(pcm: Int16Array) {
+        bufferedSamples += pcm.length;
+        const activities: SpeechActivity[] = [];
+        while (bufferedSamples >= 512) {
+          bufferedSamples -= 512;
+          through20 += 512;
+          const voiced = pcm[0]! >= 3_000;
+          activities.push({
+            throughSample: through20,
+            speech: voiced,
+            levelDb: voiced ? -20 : -36,
+            probability: voiced ? 0.92 : 0.15,
+          });
+        }
+        return activities;
+      },
+      close: () => undefined,
+    };
+    const gate20 = new DictationBargeInGate({ detector: detector20 });
+    const emitted20: Int16Array[] = [];
+    for (let i = 0; i < 11; i += 1) {
+      const value = i < 6 ? 510 + i : 3_100 + (i - 6);
+      const frame = new Int16Array(320).fill(value);
+      totalIn20 += frame.length;
+      emitted20.push(...(await gate20.processFrame(frame)));
+    }
+    emitted20.push(...gate20.drainTrailing());
+    expect(emitted20.reduce((sum, chunk) => sum + chunk.length, 0)).toBe(
+      totalIn20,
+    );
+    expect(emitted20.map((chunk) => chunk[0])).toEqual([
+      510, 511, 512, 513, 514, 515, 3_100, 3_101, 3_102, 3_103, 3_104,
+    ]);
+
+    // Part 3: A non-speech knock followed by 2 pure quiet windows (-62 dBFS)
+    // flushes held pre-roll as silence within 64 ms.
+    let knockCursor = 0;
+    const knockDetector = makeStubDetector((frameIdx) => {
+      knockCursor += 512;
+      return [
+        {
+          throughSample: knockCursor,
+          speech: false,
+          levelDb: frameIdx === 0 ? -30 : -62,
+          probability: 0.05,
+        },
+      ];
+    });
+    const knockGate = new DictationBargeInGate({ detector: knockDetector });
+    expect(
+      await knockGate.processFrame(new Int16Array(512).fill(1_000)),
+    ).toEqual([]);
+    expect(await knockGate.processFrame(new Int16Array(512).fill(10))).toEqual(
+      [],
+    );
+    const flushedQuiet = await knockGate.processFrame(
+      new Int16Array(512).fill(10),
+    );
+    expect(flushedQuiet).toHaveLength(3);
+    expect(flushedQuiet.every((chunk) => chunk[0] === 0)).toBe(true);
+  });
+
+  it("resets makeup gain and passes raw audio unmodified if the dictation VAD fails during inference", async () => {
+    const close = vi.fn();
+    let frameIdx = 0;
+    const detector: SpeechActivityDetector = {
+      async pushPCM() {
+        const current = frameIdx;
+        frameIdx += 1;
+        if (current < 6) {
+          return [
+            {
+              throughSample: (current + 1) * 512,
+              speech: true,
+              levelDb: -40,
+              probability: 0.9,
+            },
+          ];
+        }
+        throw new Error("Inference unavailable");
+      },
+      close,
+    };
+
+    const gate = new DictationBargeInGate({ detector });
+    const emitted: Int16Array[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      emitted.push(...(await gate.processFrame(new Int16Array(512).fill(328))));
+    }
+
+    expect(close).toHaveBeenCalledOnce();
+    // Before inference failure, quiet foreground speech was leveled above 328.
+    expect(emitted[5]![0]).toBeGreaterThan(1_000);
+    // On and after failure, ungated audio passes raw without makeup gain.
+    expect(emitted[6]![0]).toBe(328);
+    expect(emitted[7]![0]).toBe(328);
   });
 
   it("pauses and resumes DictationTtsController without aborting synthesis or losing unheard frames", async () => {

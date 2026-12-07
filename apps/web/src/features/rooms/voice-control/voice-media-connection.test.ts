@@ -6,6 +6,10 @@ import {
   type TestRouteHandler,
 } from "@/test/teamhub-test-server";
 import {
+  voiceMicrophoneConstraints,
+  voiceModeMicrophoneConstraints,
+} from "./microphone-devices";
+import {
   openVoiceMicrophone,
   publishVoiceMicrophone,
 } from "./voice-media-connection";
@@ -107,13 +111,37 @@ describe("shared voice microphone connection", () => {
       media.createLocalAudioTrack.mock.calls.map(([options]) => options),
     ).toEqual([
       expect.objectContaining({
+        autoGainControl: true,
         channelCount: 1,
         echoCancellation: true,
+        noiseSuppression: true,
+        voiceIsolation: false,
         deviceId: { exact: "usb" },
       }),
       expect.objectContaining({ deviceId: undefined }),
     ]);
     expect(opened.mediaStreamTrack.getSettings().deviceId).toBe("default-mic");
+  });
+
+  it("supports disabling WebRTC AGC for single-speaker Voice Mode while preserving AEC and noise suppression", async () => {
+    const media = livekit({});
+
+    await openVoiceMicrophone(
+      media.module,
+      "mac-mic",
+      new AbortController().signal,
+      voiceModeMicrophoneConstraints,
+    );
+
+    expect(voiceMicrophoneConstraints.autoGainControl).toBe(true);
+    expect(media.createLocalAudioTrack).toHaveBeenCalledWith({
+      autoGainControl: false,
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      voiceIsolation: false,
+      deviceId: { exact: "mac-mic" },
+    });
   });
 
   it("retries a transient microphone abort", async () => {

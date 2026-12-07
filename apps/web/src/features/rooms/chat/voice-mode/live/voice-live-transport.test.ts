@@ -557,6 +557,10 @@ describe("live Voice Mode transport", () => {
       const connection = await openVoiceLive(options);
       expect(media.createLocalAudioTrack).toHaveBeenCalledWith(
         expect.objectContaining({
+          autoGainControl: false,
+          echoCancellation: true,
+          noiseSuppression: true,
+          voiceIsolation: false,
           deviceId: { exact: "built-in" },
         }),
       );
