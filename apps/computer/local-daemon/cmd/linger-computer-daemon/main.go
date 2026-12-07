@@ -565,7 +565,7 @@ func run(args []string) (resultErr error) {
 		return catalogs
 	}
 	localProfiler := localmodels.NewProfiler(localmodels.ProfilerOptions{
-		Tool:        localModelsTool,
+		ToolHandle:  localModelsToolHandle,
 		Environment: baseProviderEnvironment,
 		StateDir:    localModelsStateDir,
 		DaemonPID:   os.Getpid(),

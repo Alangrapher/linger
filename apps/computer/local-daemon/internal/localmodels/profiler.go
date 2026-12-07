@@ -3,6 +3,7 @@ package localmodels
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/process"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/protocol"
 )
 
@@ -131,6 +133,7 @@ type PrepareProfileTimings struct {
 // ProfilerOptions configures a developer Profiler instance.
 type ProfilerOptions struct {
 	Tool        *Tool
+	ToolHandle  *ToolHandle
 	Environment map[string]string
 	StateDir    string
 	DaemonPID   int
@@ -206,7 +209,7 @@ type activeCapture struct {
 // Profiler coordinates refcounted nsys and telemetry captures around active local Operations.
 type Profiler struct {
 	config      ProfileConfig
-	tool        *Tool
+	toolHandle  *ToolHandle
 	environment map[string]string
 	daemonPID   int
 	now         func() time.Time
@@ -221,7 +224,11 @@ type Profiler struct {
 // NewProfiler returns a configured Profiler, or nil when developer profiling is disabled.
 func NewProfiler(opts ProfilerOptions) *Profiler {
 	cfg := ReadProfileConfig(opts.Environment, opts.StateDir)
-	if !cfg.Enabled || opts.Tool == nil {
+	handle := opts.ToolHandle
+	if handle == nil && opts.Tool != nil {
+		handle = NewToolHandle(opts.Tool)
+	}
+	if !cfg.Enabled || (opts.RunCLI == nil && (handle == nil || handle.Current() == nil)) {
 		return nil
 	}
 	nowFn := opts.Now
@@ -230,19 +237,23 @@ func NewProfiler(opts ProfilerOptions) *Profiler {
 	}
 	runCLI := opts.RunCLI
 	if runCLI == nil {
-		tool := opts.Tool
 		env := copyStringMap(opts.Environment)
 		runCLI = func(ctx context.Context, args []string) ([]byte, error) {
+			tool := handle.Current()
+			if tool == nil {
+				return nil, errors.New("localmodels tool is not configured")
+			}
 			cmd := tool.commandArgs(env, args)
 			wrapped := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
 			wrapped.Dir = cmd.Dir
 			wrapped.Env = cmd.Env
+			process.HideWindow(wrapped)
 			return wrapped.CombinedOutput()
 		}
 	}
 	return &Profiler{
 		config:      cfg,
-		tool:        opts.Tool,
+		toolHandle:  handle,
 		environment: copyStringMap(opts.Environment),
 		daemonPID:   opts.DaemonPID,
 		now:         nowFn,
@@ -555,6 +566,16 @@ func (p *Profiler) Close() {
 	}
 }
 
+func (p *Profiler) baseDirectory() string {
+	if p == nil || p.toolHandle == nil {
+		return ""
+	}
+	if tool := p.toolHandle.Current(); tool != nil {
+		return tool.BaseDirectory
+	}
+	return ""
+}
+
 func (p *Profiler) startCapture(capObj *activeCapture) {
 	if err := os.MkdirAll(capObj.captureDir, 0o700); err != nil {
 		slog.Warn("runner.profiler.start_failed", "operation_id", capObj.opID, "error", err)
@@ -565,7 +586,7 @@ func (p *Profiler) startCapture(capObj *activeCapture) {
 	args := []string{
 		"-P", "-s", "-m", "localmodels", "profile", "start",
 		"--capture-dir", capObj.captureDir,
-		"--base-dir", p.tool.BaseDirectory,
+		"--base-dir", p.baseDirectory(),
 		"--daemon-pid", strconv.Itoa(p.daemonPID),
 		"--json",
 	}
@@ -609,7 +630,7 @@ func (p *Profiler) stopAndExportCapture(capObj *activeCapture) {
 	args := []string{
 		"-P", "-s", "-m", "localmodels", "profile", "stop",
 		"--capture-dir", capObj.captureDir,
-		"--base-dir", p.tool.BaseDirectory,
+		"--base-dir", p.baseDirectory(),
 		"--app-events", appEventsPath,
 		"--formats", p.config.ExportFormats,
 		"--json",

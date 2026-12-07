@@ -60,6 +60,33 @@ func TestNewProfilerReturnsNilWhenDisabled(t *testing.T) {
 	}
 }
 
+func TestNewProfilerSupportsToolHandle(t *testing.T) {
+	empty := NewProfiler(ProfilerOptions{
+		ToolHandle:  NewToolHandle(nil),
+		Environment: map[string]string{"LOCALMODELS_PROFILE": "1"},
+		StateDir:    t.TempDir(),
+	})
+	if empty != nil {
+		t.Fatalf("NewProfiler with nil ToolHandle.Current() = %v, want nil", empty)
+	}
+
+	toolA := &Tool{Python: "python3", ModuleDirectory: t.TempDir(), BaseDirectory: t.TempDir()}
+	handle := NewToolHandle(toolA)
+	p := NewProfiler(ProfilerOptions{
+		ToolHandle:  handle,
+		Environment: map[string]string{"LOCALMODELS_PROFILE": "1"},
+		StateDir:    t.TempDir(),
+	})
+	if p == nil {
+		t.Fatal("expected non-nil Profiler with ToolHandle")
+	}
+	toolB := &Tool{Python: "python3-next", ModuleDirectory: t.TempDir(), BaseDirectory: t.TempDir()}
+	handle.Swap(toolB)
+	if got := p.toolHandle.Current(); got == nil || got.Python != "python3-next" {
+		t.Fatalf("toolHandle.Current() after swap = %+v, want python3-next", got)
+	}
+}
+
 func TestProfilerRefcountLifecycleAndMultiAgentAppEvents(t *testing.T) {
 	baseDir := t.TempDir()
 	profileDir := filepath.Join(t.TempDir(), "profiles")
