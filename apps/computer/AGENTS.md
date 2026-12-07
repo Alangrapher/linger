@@ -365,7 +365,7 @@
     grant directly with TeamHub via the Daemon's trusted `clicredential.Store`
     (never trusting caller-supplied TeamHub URLs and verifying the caller's
     Agent token in constant time), enforces centralized per-site limits
-    (`SiteBudgetConfig`: 20 pages/task, 100 pages/day persisted in `0600`
+    (`SiteBudgetConfig`: 50 pages/task, 300 pages/day persisted in `0600`
     `<StateDirectory>/runtime/web-site-budgets.json`), serializes reads on the
     persistent zero-CDP `agent-chrome` profile with calm human pacing, NEVER
     passes CDP flags (`--remote-debugging-port`/`--remote-debugging-pipe`), and

@@ -24,11 +24,11 @@ type SiteBudgetConfig struct {
 }
 
 // DefaultSiteBudgetConfig returns the default per-site logged-in browsing
-// limits (20 pages per task, 100 pages per day).
+// limits (50 pages per task, 300 pages per day).
 func DefaultSiteBudgetConfig() SiteBudgetConfig {
 	return SiteBudgetConfig{
-		MaxPagesPerTask: 20,
-		MaxPagesPerDay:  100,
+		MaxPagesPerTask: 50,
+		MaxPagesPerDay:  300,
 	}
 }
 

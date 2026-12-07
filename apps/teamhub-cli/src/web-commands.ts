@@ -359,7 +359,7 @@ async function openLoggedInPage(
     if (opened.code === "site_budget_exceeded") {
       throw new CliError(
         "capability_unavailable",
-        `Reached the per-site signed-in reading limit for ${line(siteDomain || finalUrl)} (20 pages per task or 100 pages per day). Stop reading more pages on this site and report what you have to the user.`,
+        `Reached the per-site signed-in reading limit for ${line(siteDomain || finalUrl)} (50 pages per task or 300 pages per day). Stop reading more pages on this site and report what you have to the user.`,
         { reason: "site_budget_exceeded", site_domain: siteDomain },
       );
     }
