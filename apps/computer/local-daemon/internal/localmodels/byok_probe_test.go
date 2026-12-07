@@ -788,10 +788,10 @@ func TestExtractByokModelRowsMaxModelLenFallbackAndPrecedence(t *testing.T) {
 			map[string]any{"id": "invalid-max-model-len", "max_model_len": float64(0)},
 		},
 	}
-	rows := extractByokModelRows(doc)
-	got := make(map[string]*uint64, len(rows))
-	for _, row := range rows {
-		got[row.ID] = row.ContextWindow
+	listed := extractByokListedModels(doc)
+	got := make(map[string]*uint64, len(listed))
+	for _, entry := range listed {
+		got[entry.Item.ID] = entry.Item.ContextWindow
 	}
 	for id, want := range map[string]uint64{
 		"vllm-only":               131072,

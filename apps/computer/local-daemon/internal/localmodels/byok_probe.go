@@ -38,7 +38,6 @@ const (
 	maxByokProbeBytes        = 8 << 20
 	maxByokErrorBytes        = 64 << 10
 	maxByokListedModels      = 1000
-	maxByokSupportedEfforts  = 16
 	byokAnthropicAPIVersion  = "2023-06-01"
 	byokUserAgent            = "linger-computer-daemon"
 )
@@ -768,18 +767,6 @@ func fetchByokListedModels(ctx context.Context, client *http.Client, endpoint By
 	return targetURL, listed, nil
 }
 
-func extractByokModelRows(doc map[string]any) []wire.ByokModelListModelsItem {
-	listed := extractByokListedModels(doc)
-	if len(listed) == 0 {
-		return nil
-	}
-	rows := make([]wire.ByokModelListModelsItem, len(listed))
-	for i, entry := range listed {
-		rows[i] = entry.Item
-	}
-	return rows
-}
-
 func extractByokListedModels(doc map[string]any) []byokListedModel {
 	if doc == nil {
 		return nil
@@ -828,9 +815,6 @@ func extractByokRowEfforts(row map[string]any) []string {
 }
 
 func appendSanitizedByokEffort(out []string, raw string) []string {
-	if len(out) >= maxByokSupportedEfforts {
-		return out
-	}
 	token := strings.ToLower(strings.TrimSpace(raw))
 	if token == "off" {
 		token = "none"
@@ -851,14 +835,14 @@ func sanitizeByokEfforts(raw any) []string {
 				continue
 			}
 			out = appendSanitizedByokEffort(out, s)
-			if len(out) >= maxByokSupportedEfforts {
+			if len(out) >= len(allowedByokEfforts) {
 				break
 			}
 		}
 	case []string:
 		for _, s := range items {
 			out = appendSanitizedByokEffort(out, s)
-			if len(out) >= maxByokSupportedEfforts {
+			if len(out) >= len(allowedByokEfforts) {
 				break
 			}
 		}

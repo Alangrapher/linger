@@ -288,17 +288,10 @@ export class AdaptiveLimit {
           probeFailure: this.#failProbe("slower", endpoint.now, sampleRatio),
         };
       }
-      const baseOverlap =
+      const requiredOverlap =
         baseline > 0
           ? minOverlapForRatio(effectiveMaxPerThousand / baseline)
           : 0.3;
-      const requiredOverlap =
-        prevBase !== undefined && prevBase > 0
-          ? Math.max(
-              baseOverlap,
-              minOverlapForRatio(effectiveMaxPerThousand / prevBase),
-            )
-          : baseOverlap;
       if ((endpoint.concurrency.targetOverlap ?? 0) < requiredOverlap) {
         return {
           latency: {
