@@ -50,7 +50,24 @@ ALTER TABLE decisions ADD CONSTRAINT decisions_kind_check CHECK (kind = ANY (ARR
     'browser_connection', 'room_creation', 'computer_permission', 'search_key', 'web_site_auth'
 ]));
 
+ALTER TABLE messages DROP CONSTRAINT messages_room_notice_shape;
+ALTER TABLE messages ADD CONSTRAINT messages_room_notice_shape CHECK (
+    ((message_kind = 'room_notice'::text) = (notice IS NOT NULL))
+    AND ((notice IS NULL) OR ((notice ->> 'type'::text) = ANY (ARRAY[
+        'agent_created'::text, 'member_added'::text, 'agent_profile_changed'::text, 'web_site_access'::text
+    ])))
+);
+
 -- +goose Down
+DELETE FROM messages WHERE message_kind = 'room_notice' AND notice ->> 'type' = 'web_site_access';
+ALTER TABLE messages DROP CONSTRAINT messages_room_notice_shape;
+ALTER TABLE messages ADD CONSTRAINT messages_room_notice_shape CHECK (
+    ((message_kind = 'room_notice'::text) = (notice IS NOT NULL))
+    AND ((notice IS NULL) OR ((notice ->> 'type'::text) = ANY (ARRAY[
+        'agent_created'::text, 'member_added'::text, 'agent_profile_changed'::text
+    ])))
+);
+
 DELETE FROM decisions WHERE kind = 'web_site_auth';
 ALTER TABLE decisions DROP CONSTRAINT decisions_kind_check;
 ALTER TABLE decisions ADD CONSTRAINT decisions_kind_check CHECK (kind = ANY (ARRAY[

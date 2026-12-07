@@ -371,8 +371,8 @@ func (s *Service) RecordWebSiteAccessReceipt(
 		return WebSiteAccessReceiptResult{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE messages
-	SET raw_message=$1, content_segments=$2::jsonb, notice=$3::jsonb
-	WHERE id=$4 AND tenant_id=$5 AND room_id=$6 AND kind='room_notice'`,
+	SET body=$1, segments=$2::jsonb, notice=$3::jsonb
+	WHERE id=$4 AND tenant_id=$5 AND room_id=$6 AND message_kind='room_notice'`,
 		text, segments, encodedNotice, existingMessageID, tenantID, roomID); err != nil {
 		return WebSiteAccessReceiptResult{}, err
 	}
