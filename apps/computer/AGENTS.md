@@ -360,6 +360,17 @@
     reads rendered page/SERP signals through the OS accessibility tree, deletes
     its temporary profile on exit, and fails closed with `desktop_unavailable`
     when no unlocked desktop session exists.
+  - **CH4 logged-in zero-CDP window (`POST /v1/web/login-open`,
+    `logged_in_window`)**: re-verifies the active `(Human, Agent, eTLD+1)`
+    grant directly with TeamHub via the Daemon's trusted `clicredential.Store`
+    (never trusting caller-supplied TeamHub URLs and verifying the caller's
+    Agent token in constant time), enforces centralized per-site limits
+    (`SiteBudgetConfig`: 20 pages/task, 100 pages/day persisted in `0600`
+    `<StateDirectory>/runtime/web-site-budgets.json`), serializes reads on the
+    persistent zero-CDP `agent-chrome` profile with calm human pacing, NEVER
+    passes CDP flags (`--remote-debugging-port`/`--remote-debugging-pipe`), and
+    NEVER falls back to CDP when the page requires sign-in, captcha, or is
+    unreadable.
 
 ## Release Versioning
 

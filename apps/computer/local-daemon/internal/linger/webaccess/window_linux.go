@@ -43,11 +43,18 @@ func withEnvValue(env []string, key, value string) []string {
 }
 
 func openAndReadAnonymousWindow(ctx context.Context, executable, profileDir, targetURL string, env []string, isSERP bool) (windowSnapshot, error) {
+	return openAndReadZeroCDPWindow(ctx, executable, profileDir, anonymousWindowBrowserArgs(profileDir, targetURL), env, isSERP, false)
+}
+
+func openAndReadLoggedInWindow(ctx context.Context, executable, profileDir, targetURL string, env []string) (windowSnapshot, error) {
+	return openAndReadZeroCDPWindow(ctx, executable, profileDir, loggedInWindowBrowserArgs(profileDir, targetURL), env, false, true)
+}
+
+func openAndReadZeroCDPWindow(ctx context.Context, executable, profileDir string, args, env []string, isSERP, keepExisting bool) (windowSnapshot, error) {
 	pythonBin := linuxPythonExecutable()
 	if pythonBin == "" {
 		return windowSnapshot{}, fmt.Errorf("%w: python3 is required to read Linux browser accessibility tree", ErrDesktopUnavailable)
 	}
-	args := anonymousWindowBrowserArgs(profileDir, targetURL)
 	browserCmd := exec.Command(executable, args...)
 	browserEnv := withEnvValue(env, "ACCESSIBILITY_ENABLED", "1")
 	browserEnv = withEnvValue(browserEnv, "GTK_MODULES", "gail:atk-bridge")
@@ -59,7 +66,12 @@ func openAndReadAnonymousWindow(ctx context.Context, executable, profileDir, tar
 	go func() {
 		browserDone <- process.RunWindowed(procCtx, browserCmd, time.Second)
 	}()
+	handedOffToExisting := false
 	defer func() {
+		if handedOffToExisting {
+			stopBrowser()
+			return
+		}
 		stopBrowser()
 		select {
 		case <-browserDone:
@@ -68,9 +80,15 @@ func openAndReadAnonymousWindow(ctx context.Context, executable, profileDir, tar
 	}()
 
 	// Wait briefly for the browser process to start or fail immediately.
+	// On persistent profiles, Chromium exits with code 0 after handing the URL
+	// to an already-running instance on the same --user-data-dir.
 	select {
 	case err := <-browserDone:
-		return windowSnapshot{}, fmt.Errorf("anonymous window browser exited early: %w", err)
+		if keepExisting && err == nil {
+			handedOffToExisting = true
+		} else {
+			return windowSnapshot{}, fmt.Errorf("zero-CDP window browser exited early: %w", err)
+		}
 	case <-time.After(250 * time.Millisecond):
 	case <-ctx.Done():
 		return windowSnapshot{}, ctx.Err()

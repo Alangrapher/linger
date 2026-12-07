@@ -65,7 +65,14 @@ func checkDesktopAvailable(_ []string) error {
 }
 
 func openAndReadAnonymousWindow(ctx context.Context, executable, profileDir, targetURL string, env []string, isSERP bool) (windowSnapshot, error) {
-	args := anonymousWindowBrowserArgs(profileDir, targetURL)
+	return openAndReadZeroCDPWindow(ctx, executable, profileDir, anonymousWindowBrowserArgs(profileDir, targetURL), env, isSERP, false)
+}
+
+func openAndReadLoggedInWindow(ctx context.Context, executable, profileDir, targetURL string, env []string) (windowSnapshot, error) {
+	return openAndReadZeroCDPWindow(ctx, executable, profileDir, loggedInWindowBrowserArgs(profileDir, targetURL), env, false, true)
+}
+
+func openAndReadZeroCDPWindow(ctx context.Context, executable, profileDir string, args, env []string, isSERP, keepExisting bool) (windowSnapshot, error) {
 	browserCmd := exec.Command(executable, args...)
 	browserCmd.Env = env
 
@@ -74,7 +81,12 @@ func openAndReadAnonymousWindow(ctx context.Context, executable, profileDir, tar
 	go func() {
 		browserDone <- process.RunWindowed(procCtx, browserCmd, time.Second)
 	}()
+	handedOffToExisting := false
 	defer func() {
+		if handedOffToExisting {
+			stopBrowser()
+			return
+		}
 		stopBrowser()
 		select {
 		case <-browserDone:
@@ -84,7 +96,11 @@ func openAndReadAnonymousWindow(ctx context.Context, executable, profileDir, tar
 
 	select {
 	case err := <-browserDone:
-		return windowSnapshot{}, fmt.Errorf("anonymous Windows browser exited early: %w", err)
+		if keepExisting && err == nil {
+			handedOffToExisting = true
+		} else {
+			return windowSnapshot{}, fmt.Errorf("zero-CDP Windows browser exited early: %w", err)
+		}
 	case <-time.After(300 * time.Millisecond):
 	case <-ctx.Done():
 		return windowSnapshot{}, ctx.Err()

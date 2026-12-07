@@ -77,24 +77,38 @@ func terminateDarwinPID(pid int) {
 }
 
 func openAndReadAnonymousWindow(ctx context.Context, executable, profileDir, targetURL string, env []string, isSERP bool) (windowSnapshot, error) {
-	browserArgs := anonymousWindowBrowserArgs(profileDir, targetURL)
+	return openAndReadZeroCDPWindow(ctx, executable, profileDir, anonymousWindowBrowserArgs(profileDir, targetURL), env, isSERP, false)
+}
+
+func openAndReadLoggedInWindow(ctx context.Context, executable, profileDir, targetURL string, env []string) (windowSnapshot, error) {
+	return openAndReadZeroCDPWindow(ctx, executable, profileDir, loggedInWindowBrowserArgs(profileDir, targetURL), env, false, true)
+}
+
+func openAndReadZeroCDPWindow(ctx context.Context, executable, profileDir string, browserArgs, env []string, isSERP, keepExisting bool) (windowSnapshot, error) {
+	existingPID := 0
+	if keepExisting {
+		existingPID = findBrowserPIDByProfile(ctx, profileDir)
+	}
 	var directCmd *exec.Cmd
 	if bundle := macAppBundlePath(executable); bundle != "" {
 		openArgs := append([]string{"-g", "-n", "-a", bundle, "--args"}, browserArgs...)
+		if existingPID > 0 {
+			openArgs = append([]string{"-g", "-a", bundle, "--args"}, browserArgs...)
+		}
 		if out, err := exec.CommandContext(ctx, "/usr/bin/open", openArgs...).CombinedOutput(); err != nil {
-			return windowSnapshot{}, fmt.Errorf("launch anonymous macOS browser: %s: %w", strings.TrimSpace(string(out)), err)
+			return windowSnapshot{}, fmt.Errorf("launch macOS zero-CDP browser: %s: %w", strings.TrimSpace(string(out)), err)
 		}
 	} else {
 		directCmd = exec.Command(executable, browserArgs...)
 		directCmd.Env = env
 		if err := directCmd.Start(); err != nil {
-			return windowSnapshot{}, fmt.Errorf("launch anonymous macOS browser: %w", err)
+			return windowSnapshot{}, fmt.Errorf("launch macOS zero-CDP browser: %w", err)
 		}
 		go func() { _ = directCmd.Wait() }()
 	}
 
-	var pid int
-	if directCmd != nil && directCmd.Process != nil {
+	pid := existingPID
+	if pid == 0 && directCmd != nil && directCmd.Process != nil {
 		pid = directCmd.Process.Pid
 	}
 	waitDeadline := time.Now().Add(8 * time.Second)
@@ -108,13 +122,18 @@ func openAndReadAnonymousWindow(ctx context.Context, executable, profileDir, tar
 		}
 	}
 	defer func() {
+		if existingPID > 0 {
+			// Do not terminate a persistent Agent browser instance that was
+			// already running before this read.
+			return
+		}
 		if pid == 0 {
 			pid = findBrowserPIDByProfile(context.Background(), profileDir)
 		}
 		terminateDarwinPID(pid)
 	}()
 	if pid == 0 {
-		return windowSnapshot{}, errors.New("anonymous macOS browser process did not appear")
+		return windowSnapshot{}, errors.New("macOS zero-CDP browser process did not appear")
 	}
 
 	remaining := 20.0
