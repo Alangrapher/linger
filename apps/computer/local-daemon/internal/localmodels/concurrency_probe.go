@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -749,12 +750,49 @@ func isConcurrencyDisabledDiscreteGPU(snapshot *wire.LocalModelsSnapshot, poolID
 	return ok && totalBytes <= maxSingleConcurrencyDiscreteGPUBytes
 }
 
-// reconcileProbes caps concurrency to 1 on <=8 GiB discrete GPUs, bounds a
-// loaded model's concurrency by effective_posture.slots (reporting 1 and
-// skipping probing when only one slot is loaded), applies cached probe
-// concurrency results elsewhere, and overlays state="loading" with
-// concurrency_probing=true while a one-time loopback probe runs for a
-// loaded model whose effective configured concurrency exceeds 1.
+var polyEngineLabelVersionRegexp = regexp.MustCompile(`(?i)\b(?:polystrata|strata-poly)[\s-]+v?(\d+)\.(\d+)\.(\d+)(?:-poly\.(\d+))?\b`)
+
+// isPolyStrataPoly13OrNewer reports whether model runs PolyStrata >= 0.2.20-poly.13,
+// where localmodels verifies multi-slot BasinKV / --vram-pool batching and VRAM/RAM
+// posture directly at plan and launch time.
+func isPolyStrataPoly13OrNewer(model *wire.LocalModel) bool {
+	if model == nil || model.Engine != "polystrata" {
+		return false
+	}
+	m := polyEngineLabelVersionRegexp.FindStringSubmatch(model.EngineLabel)
+	if len(m) < 4 {
+		return false
+	}
+	major, err1 := strconv.Atoi(m[1])
+	minor, err2 := strconv.Atoi(m[2])
+	patch, err3 := strconv.Atoi(m[3])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return false
+	}
+	if major != 0 {
+		return major > 0
+	}
+	if minor != 2 {
+		return minor > 2
+	}
+	if patch != 20 {
+		return patch > 20
+	}
+	if len(m) < 5 || m[4] == "" {
+		return false
+	}
+	polyRev, err := strconv.Atoi(m[4])
+	return err == nil && polyRev >= 13
+}
+
+// reconcileProbes caps concurrency to 1 on <=8 GiB discrete GPUs for pre-poly.13
+// and non-PolyStrata engines, trusts PolyStrata >= 0.2.20-poly.13 slot counts
+// directly without running the uncached-prefill loopback probe, bounds a loaded
+// model's concurrency by effective_posture.slots (reporting 1 and skipping
+// probing when only one slot is loaded), applies cached probe concurrency
+// results elsewhere, and overlays state="loading" with concurrency_probing=true
+// while a one-time loopback probe runs for a loaded model whose effective
+// configured concurrency exceeds 1.
 func (l *Library) reconcileProbes(snapshot *wire.LocalModelsSnapshot) {
 	if !snapshot.Available {
 		return
@@ -769,6 +807,16 @@ func (l *Library) reconcileProbes(snapshot *wire.LocalModelsSnapshot) {
 	for i := range snapshot.Models {
 		model := &snapshot.Models[i]
 		model.ConcurrencyProbing = nil
+		if isPolyStrataPoly13OrNewer(model) {
+			if model.State == "loaded" && model.EffectivePosture != nil && model.EffectivePosture.Slots >= 1 {
+				slots := model.EffectivePosture.Slots
+				if slots == 1 || model.Concurrency == nil || *model.Concurrency > slots {
+					capped := slots
+					model.Concurrency = &capped
+				}
+			}
+			continue
+		}
 		if isConcurrencyDisabledDiscreteGPU(snapshot, model.Pool) {
 			if model.State == "loaded" || (model.Concurrency != nil && *model.Concurrency > 1) {
 				one := uint64(1)

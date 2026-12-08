@@ -105,6 +105,7 @@ import {
 import { RunnerOperations } from "./runner-operations.js";
 import {
   endpointConcurrency,
+  isPolyStrataAuthoritativeSlots,
   ModelQueue,
   type ModelEndpoint,
   type ModelWork,
@@ -525,7 +526,10 @@ export class RunnerGateway
     }
     const snapshot = connection.localModelsSnapshot;
     if (!snapshot?.available) return models;
-    const loadedConcurrency = new Map<string, number>();
+    const loadedConcurrency = new Map<
+      string,
+      { readonly concurrency: number; readonly fixed: boolean }
+    >();
     for (const row of snapshot.models) {
       if (
         row.state === "loaded" &&
@@ -534,19 +538,23 @@ export class RunnerGateway
         Number.isSafeInteger(row.concurrency) &&
         row.concurrency >= 1
       ) {
-        loadedConcurrency.set(
-          normalizeLocalPiModel(row.pi_model),
-          row.concurrency,
-        );
+        loadedConcurrency.set(normalizeLocalPiModel(row.pi_model), {
+          concurrency: row.concurrency,
+          fixed: isPolyStrataAuthoritativeSlots(row),
+        });
       }
     }
     if (loadedConcurrency.size === 0) return models;
     return models.map((model) => {
       if (model.concurrencyFixed) return model;
-      const concurrency = loadedConcurrency.get(
-        normalizeLocalPiModel(model.id),
-      );
-      return concurrency === undefined ? model : { ...model, concurrency };
+      const entry = loadedConcurrency.get(normalizeLocalPiModel(model.id));
+      return entry === undefined
+        ? model
+        : {
+            ...model,
+            concurrency: entry.concurrency,
+            ...(entry.fixed ? { concurrencyFixed: true } : {}),
+          };
     });
   }
 

@@ -2863,4 +2863,44 @@ describe("ModelQueue BYOK scheduling", () => {
     expect(w2.value).toBeDefined();
     w2.value!.release(done);
   });
+
+  it("pins fixed 2-slot concurrency for PolyStrata >= 0.2.20-poly.13 models without adaptive drops", () => {
+    expect(
+      endpointConcurrency([
+        {
+          id: "localmodels-library/inkling-2-mini/Inkling-2-Mini",
+          link: "api",
+          concurrency: 2,
+          concurrencyFixed: true,
+        },
+      ]),
+    ).toEqual({ initial: 2, max: 2, fixed: true });
+
+    expect(
+      endpointConcurrency(undefined, {
+        available: true,
+        models: [
+          {
+            id: "qwen4-35b-a3b-q3-poly:UD-Q3_K_XL",
+            name: "Qwen4 35B A3B",
+            description: "Qwen4",
+            quant: "UD-Q3_K_XL",
+            context_tokens: 131072,
+            vision: true,
+            download_bytes: 1,
+            memory_bytes: 1,
+            fit: "gpu",
+            recommended: true,
+            availability: { downloadable: true },
+            pool: "gpu:0",
+            state: "loaded",
+            engine: "polystrata",
+            engine_label: "PolyStrata 0.2.20-poly.13 · CUDA",
+            concurrency: 2,
+          },
+        ],
+        pools: [],
+      }),
+    ).toEqual({ initial: 2, max: 2, fixed: true });
+  });
 });

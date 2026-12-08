@@ -74,6 +74,29 @@ const HALF_OPEN_SUCCESS_OUTCOMES: ReadonlySet<string> = new Set([
  * freshly formed comparable batch cohort (e.g., Promise.all fan-out). */
 const COHORT_JOIN_WINDOW_MS = 250;
 
+const POLY_LABEL_VERSION_RE =
+  /\b(?:polystrata|strata-poly)[\s-]+v?(\d+)\.(\d+)\.(\d+)(?:-poly\.(\d+))?\b/i;
+
+/** Whether a LocalModel row runs PolyStrata >= 0.2.20-poly.13 with authoritative engine slots. */
+export function isPolyStrataAuthoritativeSlots(row: {
+  readonly engine?: string | undefined;
+  readonly engine_label?: string | undefined;
+}): boolean {
+  if (row.engine !== "polystrata" || typeof row.engine_label !== "string") {
+    return false;
+  }
+  const match = POLY_LABEL_VERSION_RE.exec(row.engine_label);
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (major !== 0) return major > 0;
+  if (minor !== 2) return minor > 2;
+  if (patch !== 20) return patch > 20;
+  if (!match[4]) return false;
+  return Number(match[4]) >= 13;
+}
+
 /** Whether a Pi Runtime model ID belongs to the BYOK model source. */
 export function isByokModelId(id: string | undefined): boolean {
   if (!id) return false;
@@ -138,6 +161,15 @@ export function endpointConcurrency(
     }
     return BYOK_AUTO_CONCURRENCY;
   }
+  const fixedLocalConcurrencies =
+    models
+      ?.filter((model) => !isByokModelId(model.id) && model.concurrencyFixed)
+      .map((model) => model.concurrency)
+      .filter(isValidConcurrency) ?? [];
+  if (fixedLocalConcurrencies.length > 0) {
+    const fixed = Math.min(...fixedLocalConcurrencies);
+    return { initial: fixed, max: fixed, fixed: true };
+  }
   const explicitConcurrencies =
     models
       ?.filter((model) => !isByokModelId(model.id) && !model.concurrencyFixed)
@@ -148,12 +180,16 @@ export function endpointConcurrency(
   }
   const libraryRows = localModels?.available ? localModels.models : undefined;
   if (!models?.length && libraryRows?.length) {
-    const loadedConcurrencies = libraryRows
-      .filter((row) => row.state === "loaded")
-      .map((row) => row.concurrency)
-      .filter(isValidConcurrency);
-    if (loadedConcurrencies.length > 0) {
-      return probedConcurrencyRange(Math.min(...loadedConcurrencies));
+    const loadedRows = libraryRows.filter(
+      (row): row is typeof row & { readonly concurrency: number } =>
+        row.state === "loaded" && isValidConcurrency(row.concurrency),
+    );
+    if (loadedRows.length > 0) {
+      const minLoaded = Math.min(...loadedRows.map((row) => row.concurrency));
+      if (loadedRows.every((row) => isPolyStrataAuthoritativeSlots(row))) {
+        return { initial: minLoaded, max: minLoaded, fixed: true };
+      }
+      return probedConcurrencyRange(minLoaded);
     }
   }
   return API_CONCURRENCY;

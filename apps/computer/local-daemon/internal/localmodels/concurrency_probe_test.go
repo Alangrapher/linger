@@ -1927,3 +1927,55 @@ func TestConcurrencyProbeMacOSUnifiedDualEngine(t *testing.T) {
 		t.Fatalf("httpCalls = %d, want 0 when polystrata reports concurrency=1", httpCalls.Load())
 	}
 }
+
+func TestPolyStrataPoly13TrustsAuthoritativeSlotsOnEightGiBAndSkipsProbe(t *testing.T) {
+	var httpCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpCalls.Add(1)
+		http.Error(w, "unexpected probe call", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	fake := newFakeTool(t)
+	mInk := model("inkling-2-mini-gsq-iq3s-poly:GSQ-RCO-IQ3_S", "loaded")
+	mInk["engine"] = "polystrata"
+	mInk["engine_label"] = "PolyStrata 0.2.20-poly.13 · CUDA"
+	mInk["fit"] = "gpu"
+	mInk["pool"] = "gpu:0"
+	mInk["concurrency"] = 2
+	mInk["effective_posture"] = map[string]any{"context_tokens": 65536, "slots": 2}
+	mInk["endpoint"] = map[string]any{"base_url": server.URL + "/v1", "gateway_model": "Inkling-2-Mini"}
+
+	mQwenIdle := model("qwen4-35b-a3b-q3-poly:UD-Q3_K_XL", "idle")
+	mQwenIdle["engine"] = "polystrata"
+	mQwenIdle["engine_label"] = "PolyStrata 0.2.20-poly.13 · CUDA"
+	mQwenIdle["fit"] = "gpu"
+	mQwenIdle["pool"] = "gpu:0"
+	mQwenIdle["concurrency"] = 2
+
+	doc := status(mInk, mQwenIdle)
+	doc["host"].(map[string]any)["gpus"] = []any{
+		map[string]any{"index": 0, "uuid": "GPU-0", "name": "RTX 5060 Laptop GPU", "total_bytes": 8546942976, "free_bytes": 1500000000},
+	}
+	doc["pools"] = []any{
+		map[string]any{"id": "gpu:0", "total_bytes": 8546942976, "used_bytes": 7000000000, "holders": []any{}},
+	}
+	fake.write("status.json", doc)
+
+	record := &recorder{}
+	library := newProbeTestLibrary(t, fake, t.TempDir(), record)
+	library.progressInterval = time.Hour
+
+	snap := library.Refresh(context.Background())
+	inkRow := modelState(snap, "inkling-2-mini-gsq-iq3s-poly:GSQ-RCO-IQ3_S")
+	if inkRow == nil || inkRow.State != "loaded" || inkRow.Concurrency == nil || *inkRow.Concurrency != 2 || inkRow.ConcurrencyProbing != nil {
+		t.Fatalf("loaded poly.13 row on 8 GB RTX 5060 = %+v, want loaded concurrency=2 without probing", inkRow)
+	}
+	qwenRow := modelState(snap, "qwen4-35b-a3b-q3-poly:UD-Q3_K_XL")
+	if qwenRow == nil || qwenRow.State != "idle" || qwenRow.Concurrency == nil || *qwenRow.Concurrency != 2 {
+		t.Fatalf("idle poly.13 row on 8 GB RTX 5060 = %+v, want idle concurrency=2 preserved", qwenRow)
+	}
+	if httpCalls.Load() != 0 {
+		t.Fatalf("httpCalls = %d, want 0 for authoritative poly.13 slots", httpCalls.Load())
+	}
+}
