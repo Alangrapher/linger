@@ -39,28 +39,34 @@ const (
 
 // SearchRequest holds parameters for a local anonymous web search.
 type SearchRequest struct {
-	Query   string   `json:"query"`
-	Limit   int      `json:"limit,omitempty"`
-	Recency string   `json:"recency,omitempty"`
-	Sites   []string `json:"sites,omitempty"`
-	Channel string   `json:"channel,omitempty"`
+	Query       string   `json:"query"`
+	Limit       int      `json:"limit,omitempty"`
+	Recency     string   `json:"recency,omitempty"`
+	Sites       []string `json:"sites,omitempty"`
+	Channel     string   `json:"channel,omitempty"`
+	Sources     []string `json:"sources,omitempty"`
+	FreeSources []string `json:"free_sources,omitempty"`
+	DeadlineMS  int      `json:"deadline_ms,omitempty"`
 }
 
 // SearchResult is one organic result extracted from a search engine page.
 type SearchResult struct {
-	Title   string `json:"title"`
-	URL     string `json:"url"`
-	Snippet string `json:"snippet,omitempty"`
+	Title      string `json:"title"`
+	URL        string `json:"url"`
+	Snippet    string `json:"snippet,omitempty"`
+	Unresolved bool   `json:"-"`
 }
 
 // SearchResponse is returned by CH2/CH3 search operations.
 type SearchResponse struct {
-	Channel  string         `json:"channel"`
-	Engine   string         `json:"engine"`
-	Query    string         `json:"query"`
-	FinalURL string         `json:"final_url"`
-	Signal   string         `json:"signal"`
-	Results  []SearchResult `json:"results"`
+	Channel     string                `json:"channel"`
+	Engine      string                `json:"engine"`
+	EnginesUsed []string              `json:"engines_used,omitempty"`
+	Engines     []EngineSearchOutcome `json:"engines,omitempty"`
+	Query       string                `json:"query"`
+	FinalURL    string                `json:"final_url,omitempty"`
+	Signal      string                `json:"signal"`
+	Results     []SearchResult        `json:"results"`
 }
 
 // OpenRequest holds parameters for a local anonymous page render.
@@ -83,15 +89,17 @@ type OpenResponse struct {
 
 // HeadlessOptions configures HeadlessPool.
 type HeadlessOptions struct {
-	Environment        []string
-	MaxConcurrentPages int
-	IdleTimeout        time.Duration
-	OpenTimeout        time.Duration
-	GoogleProbeTimeout time.Duration
-	SettleDelay        time.Duration
-	// SearchEngineURLs optionally overrides Google/Bing URL builders in tests.
+	Environment            []string
+	MaxConcurrentPages     int
+	IdleTimeout            time.Duration
+	OpenTimeout            time.Duration
+	GoogleProbeTimeout     time.Duration
+	SettleDelay            time.Duration
+	MultiSearchGraceWindow time.Duration
+	// SearchEngineURLs optionally overrides Google/Bing or any engine URL builder in tests.
 	GoogleSearchURL func(req SearchRequest) string
 	BingSearchURL   func(req SearchRequest) string
+	EngineSearchURL func(engine string, req SearchRequest) string
 }
 
 type headlessInstance struct {
@@ -108,8 +116,9 @@ type headlessInstance struct {
 // browser with per-request isolated BrowserContexts, bounded concurrency, and
 // automatic idle shutdown + temp profile deletion.
 type HeadlessPool struct {
-	opts HeadlessOptions
-	sem  chan struct{}
+	opts      HeadlessOptions
+	openSem   chan struct{}
+	searchSem chan struct{}
 
 	mu        sync.Mutex
 	closed    bool
@@ -136,6 +145,9 @@ func NewHeadlessPool(opts HeadlessOptions) *HeadlessPool {
 	if opts.SettleDelay <= 0 {
 		opts.SettleDelay = defaultHeadlessSettleDelay
 	}
+	if opts.MultiSearchGraceWindow <= 0 {
+		opts.MultiSearchGraceWindow = multiSearchGraceWindow
+	}
 	if opts.GoogleSearchURL == nil {
 		opts.GoogleSearchURL = buildGoogleSearchURL
 	}
@@ -145,9 +157,11 @@ func NewHeadlessPool(opts HeadlessOptions) *HeadlessPool {
 	if len(opts.Environment) == 0 {
 		opts.Environment = os.Environ()
 	}
+	searchCap := min(maxConcurrentSearchPages, opts.MaxConcurrentPages)
 	return &HeadlessPool{
-		opts: opts,
-		sem:  make(chan struct{}, opts.MaxConcurrentPages),
+		opts:      opts,
+		openSem:   make(chan struct{}, opts.MaxConcurrentPages),
+		searchSem: make(chan struct{}, searchCap),
 	}
 }
 
@@ -174,15 +188,23 @@ func (p *HeadlessPool) Close() error {
 }
 
 func (p *HeadlessPool) acquire(ctx context.Context) (func(), error) {
+	return p.acquireLane(ctx, p.openSem)
+}
+
+func (p *HeadlessPool) acquireSearch(ctx context.Context) (func(), error) {
+	return p.acquireLane(ctx, p.searchSem)
+}
+
+func (p *HeadlessPool) acquireLane(ctx context.Context, lane chan struct{}) (func(), error) {
 	select {
-	case p.sem <- struct{}{}:
+	case lane <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		<-p.sem
+		<-lane
 		return nil, errors.New("headless pool closed")
 	}
 	p.active++
@@ -204,7 +226,7 @@ func (p *HeadlessPool) acquire(ctx context.Context) (func(), error) {
 				})
 			}
 			p.mu.Unlock()
-			<-p.sem
+			<-lane
 		})
 	}, nil
 }
@@ -456,7 +478,7 @@ func (p *HeadlessPool) Search(ctx context.Context, req SearchRequest) (SearchRes
 	searchCtx, cancel := context.WithTimeout(ctx, p.opts.OpenTimeout)
 	defer cancel()
 
-	release, err := p.acquire(searchCtx)
+	release, err := p.acquireSearch(searchCtx)
 	if err != nil {
 		return SearchResponse{}, err
 	}
@@ -489,6 +511,26 @@ func (p *HeadlessPool) Search(ctx context.Context, req SearchRequest) (SearchRes
 		return SearchResponse{}, fmt.Errorf("search failed on google (%w) and bing (%w)", googleErr, bingErr)
 	}
 	return bingResp, nil
+}
+
+// searchSingleEngine runs a single named search engine in the dedicated search
+// semaphore lane so concurrent searches never starve page-open requests.
+func (p *HeadlessPool) searchSingleEngine(ctx context.Context, engine string, req SearchRequest) (SearchResponse, error) {
+	targetURL := buildEngineSearchURL(p.opts, engine, req)
+	if targetURL == "" {
+		return SearchResponse{}, fmt.Errorf("unsupported search engine %q", engine)
+	}
+	release, err := p.acquireSearch(ctx)
+	if err != nil {
+		return SearchResponse{}, err
+	}
+	defer release()
+
+	inst, err := p.ensureBrowser(ctx)
+	if err != nil {
+		return SearchResponse{}, err
+	}
+	return p.searchOnEngine(ctx, inst, engine, targetURL, req)
 }
 
 func (p *HeadlessPool) searchOnEngine(ctx context.Context, inst *headlessInstance, engine, targetURL string, req SearchRequest) (SearchResponse, error) {
@@ -525,9 +567,10 @@ type rawDOMExtraction struct {
 }
 
 type serpLink struct {
-	Title   string `json:"title"`
-	URL     string `json:"url"`
-	Snippet string `json:"snippet"`
+	Title      string `json:"title"`
+	URL        string `json:"url"`
+	Snippet    string `json:"snippet"`
+	Unresolved bool   `json:"unresolved,omitempty"`
 }
 
 func (p *HeadlessPool) navigateAndExtract(ctx context.Context, inst *headlessInstance, targetURL, script string) (PageObservation, error) {
@@ -915,6 +958,47 @@ func isSearchEngineInternalURL(engine, rawURL string) bool {
 			return true
 		}
 	}
+	if engine == "baidu" {
+		switch host {
+		case "www.baidu.com", "baidu.com", "passport.baidu.com", "wappass.baidu.com", "help.baidu.com", "ir.baidu.com":
+			// Preserve opaque Baidu result redirects (/link?url=...) when DOM
+			// resolution via the mu attribute is unavailable.
+			if (host == "www.baidu.com" || host == "baidu.com") && strings.HasPrefix(parsed.Path, "/link") {
+				return false
+			}
+			return true
+		}
+	}
+	if engine == "brave_web" {
+		switch host {
+		case "search.brave.com", "brave.com", "www.brave.com", "account.brave.com":
+			return true
+		}
+	}
+	if engine == "sogou" {
+		switch host {
+		case "www.sogou.com", "sogou.com", "account.sogou.com", "help.sogou.com":
+			if (host == "www.sogou.com" || host == "sogou.com") && strings.HasPrefix(parsed.Path, "/link") {
+				return false
+			}
+			return true
+		}
+	}
+	if engine == "so360" {
+		switch host {
+		case "www.so.com", "so.com", "i.360.cn", "login.360.cn":
+			if (host == "www.so.com" || host == "so.com") && strings.HasPrefix(parsed.Path, "/link") {
+				return false
+			}
+			return true
+		}
+	}
+	if engine == "yandex" {
+		switch host {
+		case "yandex.com", "www.yandex.com", "yandex.ru", "www.yandex.ru", "passport.yandex.com", "passport.yandex.ru", "ya.ru":
+			return true
+		}
+	}
 	return false
 }
 
@@ -933,14 +1017,18 @@ func extractSERPResults(engine string, links []serpLink, limit int) []SearchResu
 		if title == "" {
 			continue
 		}
-		if seen[resolved] {
+		unresolved := item.Unresolved || isOpaqueRedirectURL(resolved)
+		if !unresolved && seen[resolved] {
 			continue
 		}
-		seen[resolved] = true
+		if !unresolved {
+			seen[resolved] = true
+		}
 		results = append(results, SearchResult{
-			Title:   title,
-			URL:     resolved,
-			Snippet: strings.TrimSpace(item.Snippet),
+			Title:      title,
+			URL:        resolved,
+			Snippet:    strings.TrimSpace(item.Snippet),
+			Unresolved: unresolved,
 		})
 		if len(results) >= limit {
 			break
@@ -998,6 +1086,75 @@ const serpExtractJS = `(() => {
       const snippetEl = item.querySelector('.b_caption p, .b_algoSlug, p');
       links.push({
         title: (a.innerText || a.textContent || '').trim(),
+        url: a.href || '',
+        snippet: snippetEl ? (snippetEl.innerText || snippetEl.textContent || '').trim() : ''
+      });
+    });
+  } else if (host.includes('baidu.com')) {
+    document.querySelectorAll('#content_left .result, #content_left .c-container').forEach((item) => {
+      const a = item.querySelector('h3 a[href], .t a[href]');
+      if (!a) return;
+      const mu = (item.getAttribute('mu') || '').trim();
+      const rawUrl = mu && /^https?:\/\//i.test(mu) ? mu : (a.href || '');
+      const unresolved = !(mu && /^https?:\/\//i.test(mu)) && /baidu\.com\/link/i.test(rawUrl);
+      const snippetEl = item.querySelector('.content-right_8Zs40, .c-abstract, .c-span-last, [class*="content-right"]');
+      links.push({
+        title: (a.innerText || a.textContent || '').trim(),
+        url: rawUrl,
+        snippet: snippetEl ? (snippetEl.innerText || snippetEl.textContent || '').trim() : '',
+        unresolved
+      });
+    });
+  } else if (host.includes('search.brave.com')) {
+    document.querySelectorAll('#results .snippet[data-type="web"], #results [data-type="web"], .result-wrapper').forEach((item) => {
+      const a = item.querySelector('a[href]');
+      if (!a) return;
+      const titleEl = item.querySelector('.title, .heading-serpresult, h2, h3') || a;
+      const snippetEl = item.querySelector('.snippet-description, .snippet-content, p');
+      links.push({
+        title: (titleEl.innerText || titleEl.textContent || '').trim(),
+        url: a.href || '',
+        snippet: snippetEl ? (snippetEl.innerText || snippetEl.textContent || '').trim() : ''
+      });
+    });
+  } else if (host.includes('sogou.com')) {
+    document.querySelectorAll('.results .vrwrap, .results .rb').forEach((item) => {
+      const a = item.querySelector('h3 a[href], .vr-title a[href], .pt a[href]');
+      if (!a) return;
+      const dataUrl = (a.getAttribute('data-url') || item.getAttribute('data-url') || '').trim();
+      const rawUrl = dataUrl && /^https?:\/\//i.test(dataUrl) ? dataUrl : (a.href || '');
+      const unresolved = !(dataUrl && /^https?:\/\//i.test(dataUrl)) && /sogou\.com\/link/i.test(rawUrl);
+      const snippetEl = item.querySelector('.star-wiki, .space-txt, .ft, p');
+      links.push({
+        title: (a.innerText || a.textContent || '').trim(),
+        url: rawUrl,
+        snippet: snippetEl ? (snippetEl.innerText || snippetEl.textContent || '').trim() : '',
+        unresolved
+      });
+    });
+  } else if (host.includes('so.com')) {
+    document.querySelectorAll('ul.result li.res-list').forEach((item) => {
+      const a = item.querySelector('h3 a[href], .res-title a[href]');
+      if (!a) return;
+      const mdurl = (a.getAttribute('data-mdurl') || '').trim();
+      const rawUrl = mdurl && /^https?:\/\//i.test(mdurl) ? mdurl : (a.href || '');
+      const unresolved = !(mdurl && /^https?:\/\//i.test(mdurl)) && /so\.com\/link/i.test(rawUrl);
+      const snippetEl = item.querySelector('.res-desc, .res-rich, p');
+      links.push({
+        title: (a.innerText || a.textContent || '').trim(),
+        url: rawUrl,
+        snippet: snippetEl ? (snippetEl.innerText || snippetEl.textContent || '').trim() : '',
+        unresolved
+      });
+    });
+  } else if (host.includes('yandex.')) {
+    document.querySelectorAll('li.serp-item').forEach((item) => {
+      const a = item.querySelector('h2 a[href], a.OrganicTitle-Link[href], a.Link[href]');
+      if (!a) return;
+      const titleEl = item.querySelector('h2, .OrganicTitleContentSpan') || a;
+      const snippetEl = item.querySelector('.OrganicTextContentSpan, .TextContainer, .organic__text');
+      links.push({
+        title: (titleEl.innerText || titleEl.textContent || '').trim(),
         url: a.href || '',
         snippet: snippetEl ? (snippetEl.innerText || snippetEl.textContent || '').trim() : ''
       });
