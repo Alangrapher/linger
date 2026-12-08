@@ -20,7 +20,7 @@ import (
 func TestWebLocalSearchPreferencesAndEventNotices(t *testing.T) {
 	allowParallelIntegrationTest(t)
 	env, alice, issued, roomID := newAgentCLIIdentity(t)
-	bob := env.login("bob", bobPassword)
+	bob := seedPeerHuman(t, env)
 
 	// 1. Default config returned on GET /v0/web-search/backends.
 	code, _, listBody := env.request(alice, http.MethodGet, "/v0/web-search/backends?include_quota=false", nil, "")
