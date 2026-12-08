@@ -207,6 +207,29 @@ export const connectorMessages = defineMessages("connectors", {
     "Allow search providers to read unreadable public pages",
   allowProviderOpenDescription:
     "Off by default. When on, public pages your computer cannot read directly may be sent to a connected provider (Firecrawl, Tavily, or Exa). Private and intranet addresses are never sent.",
+  localSearchHeading: "Local search",
+  localSearchBadgeAdvanced: "Advanced",
+  localSearchDescription:
+    "Runs your computer's anonymous browser search when no API key is configured or a provider fails, merged in parallel with built-in free sources.",
+  localSearchEnabledLabel: "Enable local search",
+  localSearchEnginesLabel: "Local browser engines",
+  localSearchEnginesHint: "Select 1 to {max} search engines run locally",
+  localSearchFreeSourcesLabel: "Parallel built-in free sources",
+  localSearchFreeSourcesHint:
+    "Run concurrently with local engines and deduplicate by URL",
+  localSearchLimitLabel: "Results per search",
+  localSearchLimitHint: "Total merged results returned to the Agent (1-20)",
+  localSearchCliHint:
+    "Agents can inspect or update these settings via <code>teamhub web config</code>.",
+  localSearchEngineGoogle: "Google",
+  localSearchEngineBing: "Bing",
+  localSearchEngineBaidu: "Baidu",
+  localSearchEngineBraveWeb: "Brave (Web)",
+  localSearchEngineSogou: "Sogou",
+  localSearchEngineSo360: "360",
+  localSearchEngineYandex: "Yandex",
+  localSearchFreeDuckDuckGo: "DuckDuckGo",
+  localSearchFreeYou: "You.com",
   authorizedSitesHeading: "Authorized signed-in sites",
   authorizedSitesDescription:
     "Sites you allowed an Agent to read using your signed-in local browser. Revoking immediately stops further reads.",

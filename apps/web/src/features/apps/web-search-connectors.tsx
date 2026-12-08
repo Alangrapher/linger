@@ -13,6 +13,10 @@ import { ModalDialog } from "@/components/ui/modal-dialog";
 import { teamHubData, teamHubDone } from "@/features/teamhub/teamhub-api";
 import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
 import type {
+  TeamHubUpdateWebLocalSearchConfigRequest,
+  TeamHubWebFreeSearchSource,
+  TeamHubWebLocalSearchConfig,
+  TeamHubWebLocalSearchEngine,
   TeamHubWebSearchBackend,
   TeamHubWebSearchBackendList,
   TeamHubWebSearchKeyBackend,
@@ -28,7 +32,8 @@ import { WebSearchKeysUnavailable } from "@/features/web-search/web-search-keys-
 import { webSearchBackendLogo } from "@/features/web-search/web-search-logos";
 import { commonMessages } from "@/i18n/common.messages";
 import { formatLocale, type Translation } from "@/i18n/language";
-import { useT, useTranslation } from "@/i18n/use-translation";
+import type { Message } from "@/i18n/messages";
+import { RichMessage, useT, useTranslation } from "@/i18n/use-translation";
 import { formatUpdatedAt } from "@/lib/date-format";
 import { cn } from "@/lib/cn";
 import {
@@ -51,12 +56,14 @@ export function WebSearchSection({
   className,
   heading,
   list,
+  tenantId,
 }: {
   /** The backends to show, narrowed by Connected only. */
   backends: readonly ShownWebSearchBackend[];
   className?: string;
   heading: boolean;
   list: UseQueryResult<TeamHubWebSearchBackendList>;
+  tenantId?: string;
 }) {
   const t = useT();
   const [openID, setOpenID] = useState<string | null>(null);
@@ -108,6 +115,10 @@ export function WebSearchSection({
               {t(m.noConnectedApps)}
             </p>
           )}
+          <LocalSearchSettingsSection
+            config={list.data.local_search}
+            tenantId={tenantId}
+          />
           <ProviderOpenSetting
             enabled={list.data.allow_provider_open === true}
           />
@@ -360,6 +371,274 @@ function DefaultSection({
         </p>
       ) : null}
     </section>
+  );
+}
+
+const LOCAL_SEARCH_LIMIT_PRESETS = [5, 10, 15, 20] as const;
+
+const LOCAL_ENGINE_LABELS: Record<TeamHubWebLocalSearchEngine, Message> = {
+  google: m.localSearchEngineGoogle,
+  bing: m.localSearchEngineBing,
+  baidu: m.localSearchEngineBaidu,
+  brave_web: m.localSearchEngineBraveWeb,
+  sogou: m.localSearchEngineSogou,
+  so360: m.localSearchEngineSo360,
+  yandex: m.localSearchEngineYandex,
+};
+
+const FREE_SOURCE_LABELS: Record<TeamHubWebFreeSearchSource, Message> = {
+  duckduckgo: m.localSearchFreeDuckDuckGo,
+  you: m.localSearchFreeYou,
+};
+
+const DEFAULT_LOCAL_SEARCH_CONFIG: TeamHubWebLocalSearchConfig = {
+  enabled: true,
+  sources: ["google", "bing", "baidu"],
+  free_sources: ["duckduckgo", "you"],
+  limit: 10,
+  available_engines: [
+    "google",
+    "bing",
+    "baidu",
+    "brave_web",
+    "sogou",
+    "so360",
+    "yandex",
+  ],
+  available_free_sources: ["duckduckgo", "you"],
+  max_engines: 4,
+};
+
+function LocalSearchSettingsSection({
+  config,
+  tenantId,
+}: {
+  config?: TeamHubWebLocalSearchConfig;
+  tenantId?: string;
+}) {
+  const t = useT();
+  const { client } = useTeamHubRuntime();
+  const queryClient = useQueryClient();
+  const current = config ?? DEFAULT_LOCAL_SEARCH_CONFIG;
+  const update = useMutation({
+    mutationFn: (body: TeamHubUpdateWebLocalSearchConfigRequest) =>
+      teamHubData(
+        client.api.PUT("/v0/web-search/local-search", {
+          body,
+          ...(tenantId ? { params: { query: { tenant_id: tenantId } } } : {}),
+        }),
+      ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: webSearchQueryKey }),
+  });
+
+  function toggleEngine(engine: TeamHubWebLocalSearchEngine) {
+    const selected = current.sources.includes(engine);
+    if (selected) {
+      if (current.sources.length <= 1) return;
+      update.mutate({
+        sources: current.sources.filter((item) => item !== engine),
+      });
+      return;
+    }
+    if (current.sources.length >= current.max_engines) return;
+    update.mutate({ sources: [...current.sources, engine] });
+  }
+
+  function toggleFreeSource(source: TeamHubWebFreeSearchSource) {
+    const selected = current.free_sources.includes(source);
+    const next = selected
+      ? current.free_sources.filter((item) => item !== source)
+      : [...current.free_sources, source];
+    update.mutate({ free_sources: next });
+  }
+
+  const limitOptions: number[] = LOCAL_SEARCH_LIMIT_PRESETS.includes(
+    current.limit as (typeof LOCAL_SEARCH_LIMIT_PRESETS)[number],
+  )
+    ? [...LOCAL_SEARCH_LIMIT_PRESETS]
+    : [...LOCAL_SEARCH_LIMIT_PRESETS, current.limit].sort((a, b) => a - b);
+
+  return (
+    <div className="mt-4 flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3.5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <p className="text-sm font-medium text-foreground">
+              {t(m.localSearchHeading)}
+            </p>
+            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              {t(m.localSearchBadgeAdvanced)}
+            </span>
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {t(m.localSearchDescription)}
+          </p>
+        </div>
+        <button
+          aria-checked={current.enabled}
+          aria-label={t(m.localSearchEnabledLabel)}
+          className={cn(
+            "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+            current.enabled ? "bg-foreground" : "bg-muted-foreground/30",
+          )}
+          disabled={update.isPending}
+          onClick={() => update.mutate({ enabled: !current.enabled })}
+          role="switch"
+          type="button"
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "inline-block size-4 rounded-full bg-background shadow-sm transition-transform duration-150",
+              current.enabled ? "translate-x-4.5" : "translate-x-0.5",
+            )}
+          />
+        </button>
+      </div>
+
+      <div
+        className={cn(
+          "flex flex-col gap-3 border-t border-border/50 pt-3",
+          !current.enabled && "opacity-55",
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-foreground">
+              {t(m.localSearchEnginesLabel)}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              {t(m.localSearchEnginesHint, { max: current.max_engines })}
+            </p>
+          </div>
+          <div
+            aria-label={t(m.localSearchEnginesLabel)}
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+          >
+            {current.available_engines.map((engine) => {
+              const selected = current.sources.includes(engine);
+              const atMin = selected && current.sources.length <= 1;
+              const atMax =
+                !selected && current.sources.length >= current.max_engines;
+              return (
+                <button
+                  aria-pressed={selected}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
+                    selected
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                  )}
+                  disabled={
+                    update.isPending || !current.enabled || atMin || atMax
+                  }
+                  key={engine}
+                  onClick={() => toggleEngine(engine)}
+                  type="button"
+                >
+                  {t(LOCAL_ENGINE_LABELS[engine])}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-foreground">
+              {t(m.localSearchFreeSourcesLabel)}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              {t(m.localSearchFreeSourcesHint)}
+            </p>
+          </div>
+          <div
+            aria-label={t(m.localSearchFreeSourcesLabel)}
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+          >
+            {current.available_free_sources.map((source) => {
+              const selected = current.free_sources.includes(source);
+              return (
+                <button
+                  aria-pressed={selected}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
+                    selected
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                  )}
+                  disabled={update.isPending || !current.enabled}
+                  key={source}
+                  onClick={() => toggleFreeSource(source)}
+                  type="button"
+                >
+                  {t(FREE_SOURCE_LABELS[source])}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-foreground">
+              {t(m.localSearchLimitLabel)}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              {t(m.localSearchLimitHint)}
+            </p>
+          </div>
+          <div
+            aria-label={t(m.localSearchLimitLabel)}
+            className="inline-flex items-center gap-1 rounded-lg bg-muted p-0.5"
+            role="group"
+          >
+            {limitOptions.map((value) => {
+              const active = current.limit === value;
+              return (
+                <button
+                  aria-pressed={active}
+                  className={cn(
+                    "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
+                    active
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  disabled={update.isPending || !current.enabled}
+                  key={value}
+                  onClick={() => update.mutate({ limit: value })}
+                  type="button"
+                >
+                  {value}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <p className="rounded-lg border border-dashed border-border/70 bg-background/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+          <RichMessage
+            message={m.localSearchCliHint}
+            tags={{
+              code: (children) => (
+                <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+                  {children}
+                </code>
+              ),
+            }}
+          />
+        </p>
+      </div>
+
+      {update.error ? (
+        <p className="text-xs text-app-danger" role="alert">
+          {update.error.message}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

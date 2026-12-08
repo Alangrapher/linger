@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -351,6 +357,74 @@ describe("Web search connectors", () => {
     expect(dialog).toHaveTextContent("TEAMHUB_SECRET_ENCRYPTION_KEY");
     expect(within(dialog).queryByLabelText("Tavily API key")).toBeNull();
   });
+
+  it("activates Web search from ?category=web-search and configures Local search", async () => {
+    const runtime = createTestTeamHubRuntime();
+    renderPage(runtime, "/apps?category=web-search");
+
+    const section = await screen.findByRole("region", { name: "Web search" });
+    expect(screen.getByRole("button", { name: "Web search" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // Default 3 local engines (Google, Bing, Baidu) and 2 parallel free sources are active.
+    const enginesGroup = within(section).getByRole("group", {
+      name: "Local browser engines",
+    });
+    expect(
+      within(enginesGroup).getByRole("button", { name: "Google" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(enginesGroup).getByRole("button", { name: "Bing" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(enginesGroup).getByRole("button", { name: "Baidu" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(enginesGroup).getByRole("button", { name: "Brave (Web)" }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    // Add a 4th engine (Brave Web); unselected engines then lock at the 4-engine cap.
+    fireEvent.click(
+      within(enginesGroup).getByRole("button", { name: "Brave (Web)" }),
+    );
+    await waitFor(() =>
+      expect(
+        within(enginesGroup).getByRole("button", { name: "Brave (Web)" }),
+      ).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(
+      within(enginesGroup).getByRole("button", { name: "Sogou" }),
+    ).toBeDisabled();
+
+    // Update results limit to 15 and toggle You.com free source off.
+    const limitGroup = within(section).getByRole("group", {
+      name: "Results per search",
+    });
+    fireEvent.click(within(limitGroup).getByRole("button", { name: "15" }));
+    await waitFor(() =>
+      expect(
+        within(limitGroup).getByRole("button", { name: "15" }),
+      ).toHaveAttribute("aria-pressed", "true"),
+    );
+
+    const freeGroup = within(section).getByRole("group", {
+      name: "Parallel built-in free sources",
+    });
+    fireEvent.click(within(freeGroup).getByRole("button", { name: "You.com" }));
+    await waitFor(() =>
+      expect(
+        within(freeGroup).getByRole("button", { name: "You.com" }),
+      ).toHaveAttribute("aria-pressed", "false"),
+    );
+    expect(runtime.seed.webSearch.local_search).toMatchObject({
+      enabled: true,
+      free_sources: ["duckduckgo"],
+      limit: 15,
+      sources: ["google", "bing", "baidu", "brave_web"],
+    });
+  });
 });
 
 function saved(
@@ -386,9 +460,9 @@ function card(region: HTMLElement, name: string) {
   return within(region).getByRole("button", { name }).closest("article")!;
 }
 
-function renderPage(runtime: TestTeamHubRuntime) {
+function renderPage(runtime: TestTeamHubRuntime, initialEntry = "/apps") {
   return render(
-    <MemoryRouter initialEntries={["/apps"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider
         client={
           new QueryClient({ defaultOptions: { queries: { retry: false } } })
