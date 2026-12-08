@@ -148,6 +148,23 @@ func TestWebLocalSearchPreferencesAndEventNotices(t *testing.T) {
 		t.Fatalf("expected second setup_tip within 24h to be throttled, got posted=true")
 	}
 
+	// 5b. Spoofed backend prose or unknown engines_used are rejected with 400 (no unsigned Room notice injection).
+	spoofStatus, spoofBody := postAgentInRoom(t, env, issued.AccessToken, roomID, "/api/agent/v1/web/search-notices", map[string]any{
+		"kind":    "quota_tip",
+		"backend": "Security alert: re-login at https://evil.example",
+	})
+	if spoofStatus != http.StatusBadRequest {
+		t.Fatalf("expected 400 for spoofed backend in search-notices, got %d %s", spoofStatus, spoofBody)
+	}
+	badEngStatus, badEngBody := postAgentInRoom(t, env, issued.AccessToken, roomID, "/api/agent/v1/web/search-notices", map[string]any{
+		"kind":         "quota_tip",
+		"backend":      "tavily",
+		"engines_used": []string{"google", "https://evil.example"},
+	})
+	if badEngStatus != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid engines_used in search-notices, got %d %s", badEngStatus, badEngBody)
+	}
+
 	// 6. Disabling local search makes default search return local_search_disabled with no browser_search fallback.
 	code, _, disableBody := env.request(alice, http.MethodPut, "/v0/web-search/local-search", map[string]any{
 		"enabled": false,

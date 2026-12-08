@@ -138,9 +138,34 @@ func normalizeDistinctValues(raw []string, allowed []string, minLen, maxLen int)
 	return out, nil
 }
 
+// SanitizeNoticeEngines validates engines reported in a Room search tip notice
+// against the closed set of supported local browser engines and built-in free
+// sources, deduplicating and capping at 10 items. Returns (nil, false) if any
+// value is outside the allowlist or the list exceeds 10 items.
+func SanitizeNoticeEngines(raw []string) ([]string, bool) {
+	if len(raw) > 10 {
+		return nil, false
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		v := strings.ToLower(strings.TrimSpace(item))
+		if v == "" || (!slices.Contains(AvailableLocalSearchEngines, v) && !slices.Contains(AvailableFreeSearchSources, v)) {
+			return nil, false
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out, true
+}
+
 // LocalSearchStore persists per-human local search preferences and notice throttles.
 type LocalSearchStore interface {
 	GetWebLocalSearchPreference(ctx context.Context, arg store.GetWebLocalSearchPreferenceParams) (store.GetWebLocalSearchPreferenceRow, error)
+	GetWebLocalSearchPreferenceForUpdate(ctx context.Context, arg store.GetWebLocalSearchPreferenceForUpdateParams) (store.GetWebLocalSearchPreferenceForUpdateRow, error)
 	UpsertWebLocalSearchPreference(ctx context.Context, arg store.UpsertWebLocalSearchPreferenceParams) error
 	ListHumanActorsByAccount(ctx context.Context, accountID string) ([]store.ListHumanActorsByAccountRow, error)
 	ClaimWebSearchNoticeThrottle(ctx context.Context, arg store.ClaimWebSearchNoticeThrottleParams) (pgtype.Timestamptz, error)
@@ -179,13 +204,32 @@ func GetLocalSearchConfig(ctx context.Context, q LocalSearchStore, tenantID, hum
 }
 
 // UpdateLocalSearchConfig validates and saves a Human's per-tenant local search preferences.
+// Callers must pass a transactional store so FOR UPDATE serializes concurrent partial patches.
 func UpdateLocalSearchConfig(ctx context.Context, q LocalSearchStore, tenantID, humanActorID string, patch LocalSearchPatch) (LocalSearchConfig, error) {
 	if q == nil || strings.TrimSpace(tenantID) == "" || strings.TrimSpace(humanActorID) == "" {
 		return LocalSearchConfig{}, ErrInvalid
 	}
-	current, err := GetLocalSearchConfig(ctx, q, tenantID, humanActorID)
-	if err != nil {
+	current := DefaultLocalSearchConfig()
+	row, err := q.GetWebLocalSearchPreferenceForUpdate(ctx, store.GetWebLocalSearchPreferenceForUpdateParams{
+		TenantID:     tenantID,
+		HumanActorID: humanActorID,
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return LocalSearchConfig{}, err
+	}
+	if err == nil {
+		current.Enabled = row.Enabled
+		if len(row.Sources) > 0 {
+			current.Sources = slices.Clone(row.Sources)
+		}
+		if row.FreeSources != nil {
+			current.FreeSources = slices.Clone(row.FreeSources)
+		} else {
+			current.FreeSources = []string{}
+		}
+		if row.ResultLimit >= MinLocalSearchLimit && row.ResultLimit <= MaxLocalSearchLimit {
+			current.Limit = int(row.ResultLimit)
+		}
 	}
 	updated, err := ApplyLocalSearchPatch(current, patch)
 	if err != nil {
@@ -230,8 +274,8 @@ func GetLocalSearchConfigForAccount(ctx context.Context, q LocalSearchStore, acc
 }
 
 // UpdateLocalSearchConfigForAccount updates local search preferences for the
-// signed-in account's Human actor in tenantID (or all Human actors owned by the
-// account when tenantID is omitted).
+// signed-in account's Human actor in tenantID (or the account's primary Human
+// actor when tenantID is omitted, matching GetLocalSearchConfigForAccount).
 func UpdateLocalSearchConfigForAccount(ctx context.Context, q LocalSearchStore, accountID, tenantID string, patch LocalSearchPatch) (LocalSearchConfig, error) {
 	if q == nil || strings.TrimSpace(accountID) == "" || patch.Empty() {
 		return LocalSearchConfig{}, ErrInvalid
@@ -243,25 +287,19 @@ func UpdateLocalSearchConfigForAccount(ctx context.Context, q LocalSearchStore, 
 	if len(humans) == 0 {
 		return LocalSearchConfig{}, ErrInvalid
 	}
-	targets := humans
+	target := humans[0]
 	if tid := strings.TrimSpace(tenantID); tid != "" {
-		targets = nil
+		found := false
 		for _, h := range humans {
 			if h.TenantID == tid {
-				targets = append(targets, h)
+				target = h
+				found = true
+				break
 			}
 		}
-		if len(targets) == 0 {
+		if !found {
 			return LocalSearchConfig{}, ErrInvalid
 		}
 	}
-	var last LocalSearchConfig
-	for _, h := range targets {
-		updated, err := UpdateLocalSearchConfig(ctx, q, h.TenantID, h.ID, patch)
-		if err != nil {
-			return LocalSearchConfig{}, err
-		}
-		last = updated
-	}
-	return last, nil
+	return UpdateLocalSearchConfig(ctx, q, target.TenantID, target.ID, patch)
 }

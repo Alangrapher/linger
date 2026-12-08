@@ -56,6 +56,12 @@ SELECT enabled,sources,free_sources,result_limit
 FROM web_local_search_preferences
 WHERE tenant_id=sqlc.arg(tenant_id)::text AND human_actor_id=sqlc.arg(human_actor_id)::text;
 
+-- name: GetWebLocalSearchPreferenceForUpdate :one
+SELECT enabled,sources,free_sources,result_limit
+FROM web_local_search_preferences
+WHERE tenant_id=sqlc.arg(tenant_id)::text AND human_actor_id=sqlc.arg(human_actor_id)::text
+FOR UPDATE;
+
 -- name: UpsertWebLocalSearchPreference :exec
 INSERT INTO web_local_search_preferences (tenant_id,human_actor_id,enabled,sources,free_sources,result_limit)
 VALUES (

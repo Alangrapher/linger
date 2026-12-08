@@ -41,8 +41,8 @@ func (a *App) listWebSearchBackends(c *gin.Context) {
 	}
 	localCfg, err := a.typedCards.GetWebLocalSearchConfigForAccount(c.Request.Context(), currentPrincipal(c).Session.AccountID, tenantID)
 	if err != nil {
-		a.internalError(c, "load web local search config", err)
-		return
+		a.logger.Warn("web_search.load_local_config_failed", "request_id", c.GetString("request_id"), "error", err)
+		localCfg = websearch.DefaultLocalSearchConfig()
 	}
 	list.LocalSearch = &localCfg
 	c.Header("Cache-Control", "no-store")

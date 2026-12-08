@@ -85,6 +85,37 @@ func (q *Queries) GetWebLocalSearchPreference(ctx context.Context, arg GetWebLoc
 	return i, err
 }
 
+const getWebLocalSearchPreferenceForUpdate = `-- name: GetWebLocalSearchPreferenceForUpdate :one
+SELECT enabled,sources,free_sources,result_limit
+FROM web_local_search_preferences
+WHERE tenant_id=$1::text AND human_actor_id=$2::text
+FOR UPDATE
+`
+
+type GetWebLocalSearchPreferenceForUpdateParams struct {
+	TenantID     string `json:"tenant_id"`
+	HumanActorID string `json:"human_actor_id"`
+}
+
+type GetWebLocalSearchPreferenceForUpdateRow struct {
+	Enabled     bool     `json:"enabled"`
+	Sources     []string `json:"sources"`
+	FreeSources []string `json:"free_sources"`
+	ResultLimit int32    `json:"result_limit"`
+}
+
+func (q *Queries) GetWebLocalSearchPreferenceForUpdate(ctx context.Context, arg GetWebLocalSearchPreferenceForUpdateParams) (GetWebLocalSearchPreferenceForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getWebLocalSearchPreferenceForUpdate, arg.TenantID, arg.HumanActorID)
+	var i GetWebLocalSearchPreferenceForUpdateRow
+	err := row.Scan(
+		&i.Enabled,
+		&i.Sources,
+		&i.FreeSources,
+		&i.ResultLimit,
+	)
+	return i, err
+}
+
 const getWebSearchSettings = `-- name: GetWebSearchSettings :one
 SELECT COALESCE(default_backend,'')::text AS default_backend, allow_provider_open
 FROM web_search_settings WHERE singleton

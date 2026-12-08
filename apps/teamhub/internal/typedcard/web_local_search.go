@@ -28,12 +28,25 @@ func (s *Service) GetWebLocalSearchConfigForAccount(ctx context.Context, account
 	return websearch.GetLocalSearchConfigForAccount(ctx, store.New(s.pool), accountID, tenantID)
 }
 
-// UpdateWebLocalSearchConfigForAccount validates and saves local search
-// preferences for the signed-in account's Human actor(s).
+// UpdateWebLocalSearchConfigForAccount validates and atomically saves local
+// search preferences for the signed-in account's Human actor.
 func (s *Service) UpdateWebLocalSearchConfigForAccount(
 	ctx context.Context, accountID, tenantID string, patch websearch.LocalSearchPatch,
 ) (websearch.LocalSearchConfig, error) {
-	return websearch.UpdateLocalSearchConfigForAccount(ctx, store.New(s.pool), accountID, tenantID, patch)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return websearch.LocalSearchConfig{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	updated, err := websearch.UpdateLocalSearchConfigForAccount(ctx, store.New(tx), accountID, tenantID, patch)
+	if err != nil {
+		return websearch.LocalSearchConfig{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return websearch.LocalSearchConfig{}, err
+	}
+	return updated, nil
 }
 
 // UpdateWebLocalSearchConfigByAgent verifies that the current running direct

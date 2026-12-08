@@ -640,14 +640,21 @@ func (a *App) recordAgentWebSearchNotice(c *gin.Context) {
 	}
 	backendName := ""
 	if input.Backend != nil {
-		backendName = websearch.DisplayName(websearch.Backend(*input.Backend))
-		if backendName == "" {
-			backendName = string(*input.Backend)
+		candidate := websearch.Backend(*input.Backend)
+		if !websearch.KeyBackend(candidate) {
+			a.writeAgentAPIError(c, http.StatusBadRequest, api.AgentApiErrorCodeInvalidInput, "Invalid search backend")
+			return
 		}
+		backendName = websearch.DisplayName(candidate)
 	}
 	var enginesUsed []string
 	if input.EnginesUsed != nil {
-		enginesUsed = *input.EnginesUsed
+		sanitized, ok := websearch.SanitizeNoticeEngines(*input.EnginesUsed)
+		if !ok {
+			a.writeAgentAPIError(c, http.StatusBadRequest, api.AgentApiErrorCodeInvalidInput, "Invalid search engine list")
+			return
+		}
+		enginesUsed = sanitized
 	}
 	result, err := a.typedCards.RecordWebSearchTipNotice(ctx, auth.TenantID, roomID, auth.AgentActorID, auth.SponsorActorID, kind, backendName, enginesUsed)
 	if err != nil {

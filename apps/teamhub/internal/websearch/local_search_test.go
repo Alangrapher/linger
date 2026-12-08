@@ -74,3 +74,16 @@ func TestApplyLocalSearchPatchValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeNoticeEngines(t *testing.T) {
+	got, ok := SanitizeNoticeEngines([]string{"Google", "baidu", "duckduckgo", "you", "baidu"})
+	if !ok || !reflect.DeepEqual(got, []string{"google", "baidu", "duckduckgo", "you"}) {
+		t.Fatalf("unexpected sanitized engines: (%v, %v)", got, ok)
+	}
+	if _, ok := SanitizeNoticeEngines([]string{"google", "evil https://phish.example"}); ok {
+		t.Fatal("expected arbitrary engine string to be rejected")
+	}
+	if _, ok := SanitizeNoticeEngines(make([]string, 11)); ok {
+		t.Fatal("expected >10 engines to be rejected")
+	}
+}
