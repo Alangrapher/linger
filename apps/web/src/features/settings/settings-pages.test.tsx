@@ -141,6 +141,7 @@ describe("Settings surfaces", () => {
       "/t/tenant-northstar/settings/general",
       "/t/tenant-northstar/settings/computers",
       "/t/tenant-northstar/settings/phones",
+      "/t/tenant-northstar/settings/channels",
       "/t/tenant-northstar/settings/models",
       "/t/tenant-northstar/settings/voice",
     ]);
@@ -293,6 +294,18 @@ describe("Settings surfaces", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("links Channels in the Settings navigation by default", async () => {
+    const runtime = await testRuntime();
+    renderSettings(runtime);
+    const nav = await screen.findByRole("navigation", {
+      name: "Settings sections",
+    });
+    expect(within(nav).getByRole("link", { name: "Channels" })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/\/settings\/channels$/u),
+    );
+  });
+
   it("wraps mobile Settings section links cleanly so Models & Keys and Voice are not clipped at 390px width", async () => {
     const runtime = await testRuntime();
     renderSettings(runtime);
@@ -308,6 +321,7 @@ describe("Settings surfaces", () => {
       "/t/tenant-northstar/settings/general",
       "/t/tenant-northstar/settings/computers",
       "/t/tenant-northstar/settings/phones",
+      "/t/tenant-northstar/settings/channels",
       "/t/tenant-northstar/settings/models",
       "/t/tenant-northstar/settings/voice",
     ]);

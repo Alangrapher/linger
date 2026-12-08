@@ -1,5 +1,6 @@
 import {
   AiChipIcon,
+  BubbleChatIcon,
   LaptopIcon,
   Mic01Icon,
   SmartPhone01Icon,
@@ -80,6 +81,11 @@ export function SettingsLayout() {
               icon={<Icon icon={SmartPhone01Icon} size={14} />}
               label={t(settingsMessages.phones)}
               to="phones"
+            />
+            <SettingsLink
+              icon={<Icon icon={BubbleChatIcon} size={14} />}
+              label={t(settingsMessages.channels)}
+              to="channels"
             />
           </div>
 

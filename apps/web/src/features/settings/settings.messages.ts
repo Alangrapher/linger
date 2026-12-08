@@ -8,6 +8,7 @@ export const settingsMessages = defineMessages("settings", {
   groupAiAndVoice: "AI & Voice",
   general: "General",
   computers: "Computers",
+  channels: "Channels",
   models: "Models & Keys",
   phones: "Phones",
   voice: "Voice",
