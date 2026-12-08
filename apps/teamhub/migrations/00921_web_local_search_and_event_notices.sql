@@ -44,7 +44,13 @@ ALTER TABLE messages ADD CONSTRAINT messages_room_notice_shape CHECK (
     ])))
 );
 
+ALTER TABLE web_search_settings
+    ALTER COLUMN allow_provider_open SET DEFAULT true;
+UPDATE web_search_settings SET allow_provider_open = true;
+
 -- +goose Down
+ALTER TABLE web_search_settings
+    ALTER COLUMN allow_provider_open SET DEFAULT false;
 DELETE FROM messages
 WHERE message_kind = 'room_notice'
   AND notice ->> 'type' IN ('web_search_tip', 'web_local_search_updated');

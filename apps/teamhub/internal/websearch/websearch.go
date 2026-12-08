@@ -416,7 +416,7 @@ func (s *Service) warnUnreadable(b Backend, sealed []byte) {
 func (s *Service) settings(ctx context.Context) (chosen Backend, allowProviderOpen bool, err error) {
 	row, err := s.store.GetWebSearchSettings(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return "", true, nil
 	}
 	if err != nil {
 		return "", false, err

@@ -2,7 +2,6 @@ import { Globe02Icon } from "@hugeicons/core-free-icons";
 import {
   type UseQueryResult,
   useMutation,
-  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { useState } from "react";
@@ -20,7 +19,6 @@ import type {
   TeamHubWebSearchBackend,
   TeamHubWebSearchBackendList,
   TeamHubWebSearchKeyBackend,
-  TeamHubWebSiteAuthorization,
 } from "@/features/teamhub/teamhub-types";
 import {
   isWebSearchKeyBackend,
@@ -33,11 +31,10 @@ import { webSearchBackendLogo } from "@/features/web-search/web-search-logos";
 import { commonMessages } from "@/i18n/common.messages";
 import { formatLocale, type Translation } from "@/i18n/language";
 import type { Message } from "@/i18n/messages";
-import { RichMessage, useT, useTranslation } from "@/i18n/use-translation";
+import { useT, useTranslation } from "@/i18n/use-translation";
 import { formatUpdatedAt } from "@/lib/date-format";
 import { cn } from "@/lib/cn";
 import {
-  webSearchBackendDescription,
   webSearchBackendFreeTier,
   webSearchBackendFreeUse,
 } from "@/features/web-search/web-search-backend-text";
@@ -119,10 +116,6 @@ export function WebSearchSection({
             config={list.data.local_search}
             tenantId={tenantId}
           />
-          <ProviderOpenSetting
-            enabled={list.data.allow_provider_open === true}
-          />
-          <AuthorizedSitesSection />
         </>
       )}
       {opened && list.data ? (
@@ -153,7 +146,6 @@ function WebSearchBackendCard({
   const translation = useTranslation();
   const { t } = translation;
   const state = connectionState(backend, translation);
-  const line = state?.label ?? webSearchBackendDescription(backend, t);
   const canConnect =
     isWebSearchKeyBackend(backend) &&
     (backend.key_state === "none" || state?.tone === "danger");
@@ -177,8 +169,8 @@ function WebSearchBackendCard({
               </span>
             ) : null}
           </span>
-          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            {state ? (
+          {state ? (
+            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <span
                 aria-hidden
                 className={cn(
@@ -190,11 +182,11 @@ function WebSearchBackendCard({
                       : "bg-[var(--app-status-success-text)]",
                 )}
               />
-            ) : null}
-            <span className="truncate" title={line}>
-              {line}
+              <span className="truncate" title={state.label}>
+                {state.label}
+              </span>
             </span>
-          </span>
+          ) : null}
         </span>
       </button>
       {canConnect ? (
@@ -374,8 +366,6 @@ function DefaultSection({
   );
 }
 
-const LOCAL_SEARCH_LIMIT_PRESETS = [5, 10, 15, 20] as const;
-
 const LOCAL_ENGINE_LABELS: Record<TeamHubWebLocalSearchEngine, Message> = {
   google: m.localSearchEngineGoogle,
   bing: m.localSearchEngineBing,
@@ -453,28 +443,12 @@ function LocalSearchSettingsSection({
     update.mutate({ free_sources: next });
   }
 
-  const limitOptions: number[] = LOCAL_SEARCH_LIMIT_PRESETS.includes(
-    current.limit as (typeof LOCAL_SEARCH_LIMIT_PRESETS)[number],
-  )
-    ? [...LOCAL_SEARCH_LIMIT_PRESETS]
-    : [...LOCAL_SEARCH_LIMIT_PRESETS, current.limit].sort((a, b) => a - b);
-
   return (
     <div className="mt-4 flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3.5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-medium text-foreground">
-              {t(m.localSearchHeading)}
-            </p>
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-              {t(m.localSearchBadgeAdvanced)}
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {t(m.localSearchDescription)}
-          </p>
-        </div>
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-sm font-medium text-foreground">
+          {t(m.localSearchHeading)}
+        </p>
         <button
           aria-checked={current.enabled}
           aria-label={t(m.localSearchEnabledLabel)}
@@ -504,14 +478,9 @@ function LocalSearchSettingsSection({
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-foreground">
-              {t(m.localSearchEnginesLabel)}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {t(m.localSearchEnginesHint, { max: current.max_engines })}
-            </p>
-          </div>
+          <p className="text-xs font-medium text-foreground">
+            {t(m.localSearchEnginesLabel)}
+          </p>
           <div
             aria-label={t(m.localSearchEnginesLabel)}
             className="flex flex-wrap items-center gap-1.5"
@@ -546,14 +515,9 @@ function LocalSearchSettingsSection({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-foreground">
-              {t(m.localSearchFreeSourcesLabel)}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {t(m.localSearchFreeSourcesHint)}
-            </p>
-          </div>
+          <p className="text-xs font-medium text-foreground">
+            {t(m.localSearchFreeSourcesLabel)}
+          </p>
           <div
             aria-label={t(m.localSearchFreeSourcesLabel)}
             className="flex flex-wrap items-center gap-1.5"
@@ -581,211 +545,11 @@ function LocalSearchSettingsSection({
             })}
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-foreground">
-              {t(m.localSearchLimitLabel)}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {t(m.localSearchLimitHint)}
-            </p>
-          </div>
-          <div
-            aria-label={t(m.localSearchLimitLabel)}
-            className="inline-flex items-center gap-1 rounded-lg bg-muted p-0.5"
-            role="group"
-          >
-            {limitOptions.map((value) => {
-              const active = current.limit === value;
-              return (
-                <button
-                  aria-pressed={active}
-                  className={cn(
-                    "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
-                    active
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  disabled={update.isPending || !current.enabled}
-                  key={value}
-                  onClick={() => update.mutate({ limit: value })}
-                  type="button"
-                >
-                  {value}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <p className="rounded-lg border border-dashed border-border/70 bg-background/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-          <RichMessage
-            message={m.localSearchCliHint}
-            tags={{
-              code: (children) => (
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
-                  {children}
-                </code>
-              ),
-            }}
-          />
-        </p>
       </div>
 
       {update.error ? (
         <p className="text-xs text-app-danger" role="alert">
           {update.error.message}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function ProviderOpenSetting({ enabled }: { enabled: boolean }) {
-  const t = useT();
-  const { client } = useTeamHubRuntime();
-  const queryClient = useQueryClient();
-  const toggle = useMutation({
-    mutationFn: (allowProviderOpen: boolean) =>
-      teamHubData(
-        client.api.PUT("/v0/web-search/settings", {
-          body: { allow_provider_open: allowProviderOpen },
-        }),
-      ),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: webSearchQueryKey }),
-  });
-  return (
-    <div className="mt-4 flex flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 px-4 py-3">
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-foreground">
-            {t(m.allowProviderOpenLabel)}
-          </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {t(m.allowProviderOpenDescription)}
-          </p>
-        </div>
-        <button
-          aria-checked={enabled}
-          aria-label={t(m.allowProviderOpenLabel)}
-          className={cn(
-            "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-            enabled ? "bg-foreground" : "bg-muted-foreground/30",
-          )}
-          disabled={toggle.isPending}
-          onClick={() => toggle.mutate(!enabled)}
-          role="switch"
-          type="button"
-        >
-          <span
-            aria-hidden
-            className={cn(
-              "inline-block size-4 rounded-full bg-background shadow-sm transition-transform duration-150",
-              enabled ? "translate-x-4.5" : "translate-x-0.5",
-            )}
-          />
-        </button>
-      </div>
-      {toggle.error ? (
-        <p className="text-xs text-app-danger" role="alert">
-          {toggle.error.message}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-const webSiteAuthorizationsQueryKey = [
-  "teamhub",
-  "web-site-authorizations",
-] as const;
-
-function AuthorizedSitesSection() {
-  const t = useT();
-  const { client } = useTeamHubRuntime();
-  const queryClient = useQueryClient();
-  const query = useQuery({
-    queryFn: () =>
-      teamHubData(client.api.GET("/v0/web-search/site-authorizations")),
-    queryKey: webSiteAuthorizationsQueryKey,
-  });
-  const revoke = useMutation({
-    mutationFn: (grantId: string) =>
-      teamHubDone(
-        client.api.DELETE("/v0/web-search/site-authorizations/{grantId}", {
-          params: { path: { grantId } },
-        }),
-      ),
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: webSiteAuthorizationsQueryKey,
-      }),
-  });
-  const items: readonly TeamHubWebSiteAuthorization[] = query.data?.items ?? [];
-
-  return (
-    <div className="mt-3 flex flex-col gap-2 rounded-xl border border-border/70 bg-muted/20 px-4 py-3">
-      <div>
-        <p className="text-sm font-medium text-foreground">
-          {t(m.authorizedSitesHeading)}
-        </p>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          {t(m.authorizedSitesDescription)}
-        </p>
-      </div>
-      {query.isPending ? null : query.error ? (
-        <p className="text-xs text-app-danger" role="alert">
-          {query.error.message}
-        </p>
-      ) : items.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {t(m.authorizedSitesEmpty)}
-        </p>
-      ) : (
-        <ul className="divide-y divide-border/50">
-          {items.map((grant) => {
-            const agentLabel = grant.agent_display_name || grant.agent_actor_id;
-            return (
-              <li
-                className="flex items-center justify-between gap-3 py-2 first:pt-1 last:pb-0"
-                key={grant.id}
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-foreground">
-                    {grant.site_domain}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {agentLabel} ·{" "}
-                    {t(
-                      grant.scope === "always"
-                        ? m.authorizedSiteScopeAlways
-                        : m.authorizedSiteScopeOnce,
-                    )}
-                  </p>
-                </div>
-                <Button
-                  aria-label={t(m.revokeSiteAuthorizationFor, {
-                    agent: agentLabel,
-                    site: grant.site_domain,
-                  })}
-                  data-voice-risk="confirm"
-                  disabled={revoke.isPending}
-                  onClick={() => revoke.mutate(grant.id)}
-                  size="compact"
-                  tone="subtle"
-                >
-                  {t(m.revokeSiteAuthorization)}
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {revoke.error ? (
-        <p className="text-xs text-app-danger" role="alert">
-          {revoke.error.message}
         </p>
       ) : null}
     </div>

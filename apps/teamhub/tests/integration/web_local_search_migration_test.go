@@ -35,7 +35,18 @@ func TestWebLocalSearchMigrationUpAndDown(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 
-	// Valid row succeeds.
+	// Valid row succeeds, and web_search_settings.allow_provider_open defaults to true.
+	if _, err := pool.Exec(ctx, `INSERT INTO web_search_settings (singleton) VALUES (true) ON CONFLICT (singleton) DO NOTHING`); err != nil {
+		t.Fatalf("insert default web_search_settings: %v", err)
+	}
+	var allowProviderOpen bool
+	if err := pool.QueryRow(ctx, `SELECT allow_provider_open FROM web_search_settings WHERE singleton`).Scan(&allowProviderOpen); err != nil {
+		t.Fatalf("read allow_provider_open: %v", err)
+	}
+	if !allowProviderOpen {
+		t.Fatalf("expected allow_provider_open default true after 00921")
+	}
+
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO web_local_search_preferences (tenant_id, human_actor_id, enabled, sources, free_sources, result_limit)
 		VALUES ('t1', 'h1', true, ARRAY['google','bing','baidu','brave_web'], ARRAY['duckduckgo','you'], 15)

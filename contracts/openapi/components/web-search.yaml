@@ -274,7 +274,7 @@ components:
           description: >-
             When true, public web pages that cannot be read locally may be sent
             to a connected provider extractor (Firecrawl, Tavily, or Exa).
-            Private and intranet addresses are never sent. Defaults to false.
+            Private and intranet addresses are never sent. Defaults to true.
         local_search:
           $ref: "#/components/schemas/WebLocalSearchConfig"
         backends:

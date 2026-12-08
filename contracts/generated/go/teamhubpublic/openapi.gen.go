@@ -12333,7 +12333,7 @@ type WebSearchBackendId string
 
 // WebSearchBackendList Every active backend in TeamHub's default order. default_search is the backend a search without one uses now: the default a Human saved (chosen_default_search) when usable, else the first backend with a usable key in order (tavily, brave, firecrawl, exa). Absent when no usable key is saved.
 type WebSearchBackendList struct {
-	// AllowProviderOpen When true, public web pages that cannot be read locally may be sent to a connected provider extractor (Firecrawl, Tavily, or Exa). Private and intranet addresses are never sent. Defaults to false.
+	// AllowProviderOpen When true, public web pages that cannot be read locally may be sent to a connected provider extractor (Firecrawl, Tavily, or Exa). Private and intranet addresses are never sent. Defaults to true.
 	AllowProviderOpen *bool              `json:"allow_provider_open,omitempty"`
 	Backends          []WebSearchBackend `json:"backends"`
 

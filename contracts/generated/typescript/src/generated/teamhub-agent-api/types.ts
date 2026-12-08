@@ -2974,7 +2974,7 @@ export interface components {
       default_open: "direct";
       /** @description False when the deployment has no TEAMHUB_SECRET_ENCRYPTION_KEY to seal keys with. */
       can_save_keys: boolean;
-      /** @description When true, public web pages that cannot be read locally may be sent to a connected provider extractor (Firecrawl, Tavily, or Exa). Private and intranet addresses are never sent. Defaults to false. */
+      /** @description When true, public web pages that cannot be read locally may be sent to a connected provider extractor (Firecrawl, Tavily, or Exa). Private and intranet addresses are never sent. Defaults to true. */
       allow_provider_open?: boolean;
       local_search?: components["schemas"]["WebLocalSearchConfig"];
       backends: components["schemas"]["WebSearchBackend"][];

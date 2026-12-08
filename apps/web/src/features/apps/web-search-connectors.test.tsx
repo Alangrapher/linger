@@ -33,7 +33,7 @@ describe("Web search connectors", () => {
       "Firecrawl",
       "Exa",
     ]);
-    expect(card(section, "Tavily")).toHaveTextContent(
+    expect(card(section, "Tavily")).not.toHaveTextContent(
       "The real-time search engine for AI agents.",
     );
     expect(
@@ -269,78 +269,17 @@ describe("Web search connectors", () => {
     expect(within(section).getByText("No connected apps yet.")).toBeVisible();
     expect(
       within(section).getByRole("switch", {
-        name: "Allow search providers to read unreadable public pages",
+        name: "Enable local search",
       }),
     ).toBeVisible();
-  });
-
-  it("toggles allowing search providers to read unreadable public pages", async () => {
-    const runtime = createTestTeamHubRuntime();
-    const bodies: unknown[] = [];
-    runtime.server.on("PUT", "/v0/web-search/settings", ({ body }) => {
-      bodies.push(body);
-      const next = (body as { allow_provider_open: boolean })
-        .allow_provider_open;
-      runtime.seed.webSearch = {
-        ...runtime.seed.webSearch,
-        allow_provider_open: next,
-      };
-      return { allow_provider_open: next };
-    });
-    renderPage(runtime);
-
-    const section = await screen.findByRole("region", { name: "Web search" });
-    const toggle = within(section).getByRole("switch", {
-      name: "Allow search providers to read unreadable public pages",
-    });
-    expect(toggle).toHaveAttribute("aria-checked", "false");
-
-    fireEvent.click(toggle);
-    await vi.waitFor(() =>
-      expect(toggle).toHaveAttribute("aria-checked", "true"),
-    );
-    expect(bodies).toEqual([{ allow_provider_open: true }]);
-  });
-
-  it("lists and revokes authorized signed-in websites", async () => {
-    const runtime = createTestTeamHubRuntime();
-    let grants = [
-      {
-        agent_actor_id: "agent_1",
-        agent_display_name: "Researcher",
-        created_at: "2026-12-07T00:00:00Z",
-        id: "web_site_auth_1",
-        scope: "always" as const,
-        site_domain: "github.com",
-      },
-    ];
-    const revoked: string[] = [];
-    runtime.server
-      .on("GET", "/v0/web-search/site-authorizations", () => ({
-        items: grants,
-      }))
-      .on(
-        "DELETE",
-        "/v0/web-search/site-authorizations/{grantId}",
-        ({ params }) => {
-          revoked.push(params.grantId!);
-          grants = grants.filter((item) => item.id !== params.grantId);
-          return { status: 204 };
-        },
-      );
-    renderPage(runtime);
-
-    const section = await screen.findByRole("region", { name: "Web search" });
-    await within(section).findByText("github.com");
-    expect(within(section).getByText("Researcher · Always")).toBeVisible();
-
-    fireEvent.click(
-      within(section).getByRole("button", {
-        name: "Revoke github.com for Researcher",
+    expect(
+      within(section).queryByRole("switch", {
+        name: "Allow search providers to read unreadable public pages",
       }),
-    );
-    await within(section).findByText("No signed-in sites authorized yet.");
-    expect(revoked).toEqual(["web_site_auth_1"]);
+    ).toBeNull();
+    expect(
+      within(section).queryByText("Authorized signed-in sites"),
+    ).toBeNull();
   });
 
   it("explains a server that cannot store keys instead of showing a field", async () => {
@@ -398,17 +337,16 @@ describe("Web search connectors", () => {
       within(enginesGroup).getByRole("button", { name: "Sogou" }),
     ).toBeDisabled();
 
-    // Update results limit to 15 and toggle You.com free source off.
-    const limitGroup = within(section).getByRole("group", {
-      name: "Results per search",
-    });
-    fireEvent.click(within(limitGroup).getByRole("button", { name: "15" }));
-    await waitFor(() =>
-      expect(
-        within(limitGroup).getByRole("button", { name: "15" }),
-      ).toHaveAttribute("aria-pressed", "true"),
-    );
+    // Only the two local search control groups are rendered (no results-per-search
+    // selector, no provider-open card, no authorized-sites card).
+    expect(
+      within(section).queryByRole("group", { name: "Results per search" }),
+    ).toBeNull();
+    expect(
+      within(section).queryByText("Authorized signed-in sites"),
+    ).toBeNull();
 
+    // Toggle You.com free source off.
     const freeGroup = within(section).getByRole("group", {
       name: "Parallel built-in free sources",
     });
@@ -421,7 +359,7 @@ describe("Web search connectors", () => {
     expect(runtime.seed.webSearch.local_search).toMatchObject({
       enabled: true,
       free_sources: ["duckduckgo"],
-      limit: 15,
+      limit: 10,
       sources: ["google", "bing", "baidu", "brave_web"],
     });
   });
