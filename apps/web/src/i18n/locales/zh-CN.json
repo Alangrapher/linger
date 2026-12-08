@@ -2518,7 +2518,6 @@
     "clearDefault": "取消默认",
     "makeDefault": "设为默认",
     "localSearchHeading": "本地搜索",
-    "localSearchEnabledLabel": "启用本地搜索",
     "localSearchEnginesLabel": "搜索引擎配置",
     "localSearchFreeSourcesLabel": "免费搜索代理源",
     "localSearchEngineGoogle": "Google",

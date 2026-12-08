@@ -427,12 +427,13 @@ function LocalSearchSettingsSection({
     if (selected) {
       if (current.sources.length <= 1) return;
       update.mutate({
+        enabled: true,
         sources: current.sources.filter((item) => item !== engine),
       });
       return;
     }
     if (current.sources.length >= current.max_engines) return;
-    update.mutate({ sources: [...current.sources, engine] });
+    update.mutate({ enabled: true, sources: [...current.sources, engine] });
   }
 
   function toggleFreeSource(source: TeamHubWebFreeSearchSource) {
@@ -440,43 +441,16 @@ function LocalSearchSettingsSection({
     const next = selected
       ? current.free_sources.filter((item) => item !== source)
       : [...current.free_sources, source];
-    update.mutate({ free_sources: next });
+    update.mutate({ enabled: true, free_sources: next });
   }
 
   return (
     <div className="mt-4 flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3.5">
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-sm font-medium text-foreground">
-          {t(m.localSearchHeading)}
-        </p>
-        <button
-          aria-checked={current.enabled}
-          aria-label={t(m.localSearchEnabledLabel)}
-          className={cn(
-            "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-            current.enabled ? "bg-foreground" : "bg-muted-foreground/30",
-          )}
-          disabled={update.isPending}
-          onClick={() => update.mutate({ enabled: !current.enabled })}
-          role="switch"
-          type="button"
-        >
-          <span
-            aria-hidden
-            className={cn(
-              "inline-block size-4 rounded-full bg-background shadow-sm transition-transform duration-150",
-              current.enabled ? "translate-x-4.5" : "translate-x-0.5",
-            )}
-          />
-        </button>
-      </div>
+      <p className="text-sm font-medium text-foreground">
+        {t(m.localSearchHeading)}
+      </p>
 
-      <div
-        className={cn(
-          "flex flex-col gap-3 border-t border-border/50 pt-3",
-          !current.enabled && "opacity-55",
-        )}
-      >
+      <div className="flex flex-col gap-3 border-t border-border/50 pt-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-medium text-foreground">
             {t(m.localSearchEnginesLabel)}
@@ -500,9 +474,7 @@ function LocalSearchSettingsSection({
                       ? "border-foreground bg-foreground text-background"
                       : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
                   )}
-                  disabled={
-                    update.isPending || !current.enabled || atMin || atMax
-                  }
+                  disabled={update.isPending || atMin || atMax}
                   key={engine}
                   onClick={() => toggleEngine(engine)}
                   type="button"
@@ -534,7 +506,7 @@ function LocalSearchSettingsSection({
                       ? "border-foreground bg-foreground text-background"
                       : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
                   )}
-                  disabled={update.isPending || !current.enabled}
+                  disabled={update.isPending}
                   key={source}
                   onClick={() => toggleFreeSource(source)}
                   type="button"

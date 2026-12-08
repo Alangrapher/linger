@@ -267,16 +267,16 @@ describe("Web search connectors", () => {
     );
     const section = screen.getByRole("region", { name: "Web search" });
     expect(within(section).getByText("No connected apps yet.")).toBeVisible();
+    expect(within(section).getByText("Local search")).toBeVisible();
     expect(
-      within(section).getByRole("switch", {
-        name: "Enable local search",
-      }),
+      within(section).getByRole("group", { name: "Local browser engines" }),
     ).toBeVisible();
     expect(
-      within(section).queryByRole("switch", {
-        name: "Allow search providers to read unreadable public pages",
+      within(section).getByRole("group", {
+        name: "Parallel built-in free sources",
       }),
-    ).toBeNull();
+    ).toBeVisible();
+    expect(within(section).queryByRole("switch")).toBeNull();
     expect(
       within(section).queryByText("Authorized signed-in sites"),
     ).toBeNull();

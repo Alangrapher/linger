@@ -204,7 +204,6 @@ export const connectorMessages = defineMessages("connectors", {
   clearDefault: "Clear default",
   makeDefault: "Make default",
   localSearchHeading: "Local search",
-  localSearchEnabledLabel: "Enable local search",
   localSearchEnginesLabel: "Local browser engines",
   localSearchFreeSourcesLabel: "Parallel built-in free sources",
   localSearchEngineGoogle: "Google",
