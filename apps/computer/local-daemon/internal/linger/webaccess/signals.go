@@ -117,7 +117,9 @@ func isCaptchaURL(rawURL string) bool {
 		return true
 	case host == "wappass.baidu.com" || strings.HasSuffix(host, ".wappass.baidu.com"):
 		return true
-	case (host == "www.sogou.com" || host == "sogou.com") && strings.HasPrefix(path, "/antispider"):
+	case host == "bioc-static.cdn.bcebos.com" && strings.Contains(path, "ds_svcp"):
+		return true
+	case (host == "www.sogou.com" || host == "sogou.com") && (strings.HasPrefix(path, "/antispider") || strings.HasPrefix(path, "/captcha")):
 		return true
 	case (host == "yandex.com" || host == "www.yandex.com" || host == "yandex.ru" || host == "ya.ru") && strings.HasPrefix(path, "/showcaptcha"):
 		return true

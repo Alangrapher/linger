@@ -17,18 +17,18 @@ const (
 	// parallel local free source search support on the loopback bridge.
 	CapabilityMultiEngineSearch = "multi_engine_search"
 
-	maxEnginesPerSearch        = 4
-	maxConcurrentSearchPages   = 2
-	defaultPerEngineTimeout    = 5 * time.Second
-	defaultMultiSearchDeadline = 12 * time.Second
+	maxEnginesPerSearch        = 7
+	maxConcurrentSearchPages   = 3
+	defaultPerEngineTimeout    = 8 * time.Second
+	defaultMultiSearchDeadline = 15 * time.Second
 	minMultiSearchDeadline     = 2 * time.Second
-	maxMultiSearchDeadline     = 20 * time.Second
-	multiSearchGraceWindow     = 2500 * time.Millisecond
+	maxMultiSearchDeadline     = 25 * time.Second
+	multiSearchGraceWindow     = 4 * time.Second
 )
 
 var (
 	// SupportedSearchEngines lists all anonymous headless browser search engines.
-	SupportedSearchEngines = []string{"google", "bing", "baidu", "brave_web", "sogou", "so360", "yandex"}
+	SupportedSearchEngines = []string{"google", "bing", "baidu", "brave_web", "sogou", "yahoo", "yandex"}
 	// SupportedFreeSearchSources lists built-in keyless HTTP free sources run locally.
 	SupportedFreeSearchSources = []string{"duckduckgo", "you"}
 )
@@ -65,8 +65,8 @@ func buildEngineSearchURL(opts HeadlessOptions, engine string, req SearchRequest
 		return buildBraveWebSearchURL(req)
 	case "sogou":
 		return buildSogouSearchURL(req)
-	case "so360":
-		return buildSo360SearchURL(req)
+	case "yahoo":
+		return buildYahooSearchURL(req)
 	case "yandex":
 		return buildYandexSearchURL(req)
 	default:
@@ -104,10 +104,18 @@ func buildSogouSearchURL(req SearchRequest) string {
 	return "https://www.sogou.com/web?" + q.Encode()
 }
 
-func buildSo360SearchURL(req SearchRequest) string {
+func buildYahooSearchURL(req SearchRequest) string {
 	q := url.Values{}
-	q.Set("q", formatScopedQuery(req.Query, req.Sites))
-	return "https://www.so.com/s?" + q.Encode()
+	q.Set("p", formatScopedQuery(req.Query, req.Sites))
+	switch req.Recency {
+	case "day":
+		q.Set("btf", "d")
+	case "week":
+		q.Set("btf", "w")
+	case "month":
+		q.Set("btf", "m")
+	}
+	return "https://search.yahoo.com/search?" + q.Encode()
 }
 
 func buildYandexSearchURL(req SearchRequest) string {
@@ -129,7 +137,7 @@ func isOpaqueRedirectURL(rawURL string) bool {
 	if (host == "www.sogou.com" || host == "sogou.com") && strings.HasPrefix(p, "/link") {
 		return true
 	}
-	if (host == "www.so.com" || host == "so.com") && strings.HasPrefix(p, "/link") {
+	if host == "r.search.yahoo.com" || strings.HasSuffix(host, ".search.yahoo.com") && strings.Contains(p, "/RU=") {
 		return true
 	}
 	return false
@@ -303,7 +311,9 @@ func SearchMulti(
 		}
 	}
 
-	// Launch browser engines capped at maxConcurrentSearchPages (2) at a time.
+	// Launch browser engines capped at maxConcurrentSearchPages at a time.
+	// Per-engine timeouts start only after acquiring a browser slot so queued
+	// engines do not lose their load budget while waiting on the semaphore.
 	if headless != nil && len(browserEngines) > 0 {
 		if !headless.BrowserAvailable() {
 			for _, eng := range browserEngines {
@@ -315,15 +325,15 @@ func SearchMulti(
 				wg.Add(1)
 				go func(eng string) {
 					defer wg.Done()
-					engineCtx, engCancel := context.WithTimeout(searchCtx, defaultPerEngineTimeout)
-					defer engCancel()
 					select {
 					case workerSem <- struct{}{}:
 						defer func() { <-workerSem }()
-					case <-engineCtx.Done():
-						outcomeCh <- EngineSearchOutcome{Engine: eng, Signal: SignalError, Error: engineCtx.Err().Error()}
+					case <-searchCtx.Done():
+						outcomeCh <- EngineSearchOutcome{Engine: eng, Signal: SignalError, Error: searchCtx.Err().Error()}
 						return
 					}
+					engineCtx, engCancel := context.WithTimeout(searchCtx, defaultPerEngineTimeout)
+					defer engCancel()
 					resp, err := headless.searchSingleEngine(engineCtx, eng, req)
 					if err != nil {
 						outcomeCh <- EngineSearchOutcome{Engine: eng, Signal: SignalError, Error: err.Error()}

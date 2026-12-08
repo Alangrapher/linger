@@ -36,7 +36,7 @@ func TestBuildEngineSearchURLs(t *testing.T) {
 		{"baidu", []string{"https://www.baidu.com/s?", "wd=", "rn=8", "site%3Arust-lang.org"}},
 		{"brave_web", []string{"https://search.brave.com/search?", "source=web", "tf=pw"}},
 		{"sogou", []string{"https://www.sogou.com/web?", "query="}},
-		{"so360", []string{"https://www.so.com/s?", "q="}},
+		{"yahoo", []string{"https://search.yahoo.com/search?", "p=", "btf=w"}},
 		{"yandex", []string{"https://yandex.com/search/?", "text="}},
 	}
 	for _, tc := range cases {
@@ -86,7 +86,7 @@ func TestNormalizeResultURLForDedup(t *testing.T) {
 	for _, opaque := range []string{
 		"https://www.baidu.com/link?url=abc123",
 		"http://www.sogou.com/link?url=def456",
-		"https://www.so.com/link?m=ghi789",
+		"https://r.search.yahoo.com/_ylt=abc/RU=opaque/RK=2",
 	} {
 		if _, dedupable := normalizeResultURLForDedup(opaque); dedupable {
 			t.Errorf("expected opaque redirect %q to skip dedup", opaque)
@@ -125,6 +125,23 @@ func TestExtractSERPResultsExtendedEngines(t *testing.T) {
 	}, 10)
 	if len(sogou) != 1 || sogou[0].URL != "https://mp.weixin.qq.com/s/abc" {
 		t.Fatalf("unexpected sogou results: %+v", sogou)
+	}
+
+	yahoo := extractSERPResults("yahoo", []serpLink{
+		{Title: "Yahoo Help", URL: "https://help.yahoo.com/kb/search"},
+		{Title: "Yahoo Target", URL: "https://r.search.yahoo.com/_ylt=abc/RV=2/RE=1796/RO=10/RU=https%3a%2f%2fwww.reuters.com%2ftech%2fnvidia/RK=2/RS=xyz"},
+	}, 10)
+	if len(yahoo) != 1 || yahoo[0].URL != "https://www.reuters.com/tech/nvidia" {
+		t.Fatalf("unexpected yahoo results: %+v", yahoo)
+	}
+
+	for _, captchaURL := range []string{
+		"https://www.sogou.com/captcha/?m=1&antip=web_sh2",
+		"https://bioc-static.cdn.bcebos.com/pages/ds_svcp.html?logid=123",
+	} {
+		if got := ClassifySERP(PageObservation{URL: captchaURL, HTTPStatus: 200}); got != SignalCaptcha {
+			t.Fatalf("ClassifySERP(%q) = %q, want %q", captchaURL, got, SignalCaptcha)
+		}
 	}
 }
 

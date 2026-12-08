@@ -25,13 +25,13 @@ const localSearchEngines = [
   "baidu",
   "brave_web",
   "sogou",
-  "so360",
+  "yahoo",
   "yandex",
 ] as const;
 const localFreeSearchSources = ["duckduckgo", "you"] as const;
 const defaultLocalSearchSources = ["google", "bing", "baidu"] as const;
 const defaultLocalFreeSources = ["duckduckgo", "you"] as const;
-const localMultiSearchDeadlineMs = 12_000;
+const localMultiSearchDeadlineMs = 15_000;
 const names: Record<string, string> = {
   tavily: "Tavily",
   brave: "Brave Search",
@@ -937,7 +937,7 @@ const webSearch: CommandDefinition = {
     const results = result.results as Json[];
     if (!results.length)
       return "No results. Try a shorter query, drop --recency or --site, or another ready backend from teamhub web list.";
-    return results
+    const formatted = results
       .map((item, index) =>
         [
           `${index + 1}. ${line(item.title) || line(item.url)}`,
@@ -949,6 +949,24 @@ const webSearch: CommandDefinition = {
         ].join("\n"),
       )
       .join("\n\n");
+    const used = Array.isArray(result.engines_used)
+      ? result.engines_used.filter((s): s is string => typeof s === "string")
+      : [];
+    if (used.length === 0) return formatted;
+    const browserUsed = used.filter((s) =>
+      (localSearchEngines as readonly string[]).includes(s),
+    );
+    const freeUsed = used.filter((s) =>
+      (localFreeSearchSources as readonly string[]).includes(s),
+    );
+    const sourceParts: string[] = [];
+    if (browserUsed.length > 0)
+      sourceParts.push(`headless browser: ${browserUsed.join(", ")}`);
+    if (freeUsed.length > 0)
+      sourceParts.push(`local HTTP free: ${freeUsed.join(", ")}`);
+    return sourceParts.length > 0
+      ? `${formatted}\n\nSources: local (${sourceParts.join("; ")})`
+      : formatted;
   },
 };
 
@@ -1269,7 +1287,7 @@ const webConfig: CommandDefinition = {
   options: {
     "--enabled": flag("Enable or disable local search fallback (true|false)."),
     "--sources": flag(
-      "Comma-separated local browser search engines (1-4): google, bing, baidu, brave_web, sogou, so360, yandex.",
+      "Comma-separated local browser search engines (at least 1): google, bing, baidu, brave_web, sogou, yahoo, yandex.",
     ),
     "--free-sources": flag(
       "Comma-separated parallel keyless free sources run locally (duckduckgo, you), or none to disable.",
@@ -1292,7 +1310,7 @@ const webConfig: CommandDefinition = {
       sources: {
         type: "array",
         minItems: 1,
-        maxItems: 4,
+        maxItems: 7,
         items: { enum: [...localSearchEngines] },
       },
       free_sources: {
@@ -1341,7 +1359,7 @@ const webConfig: CommandDefinition = {
         sourcesText,
         localSearchEngines,
         "--sources",
-        { minItems: 1, maxItems: 4 },
+        { minItems: 1, maxItems: localSearchEngines.length },
       );
     }
     const freeSourcesText = option(args, "--free-sources");
@@ -1386,9 +1404,7 @@ const webConfig: CommandDefinition = {
       `Parallel free sources: ${freeSources.length ? freeSources.join(", ") : "none"}`,
       `Results per search: ${line(result.limit)}`,
       ...(available.length
-        ? [
-            `Available engines (max ${line(result.max_engines || 4)}): ${available.join(", ")}`,
-          ]
+        ? [`Available engines: ${available.join(", ")}`]
         : []),
     ].join("\n");
   },

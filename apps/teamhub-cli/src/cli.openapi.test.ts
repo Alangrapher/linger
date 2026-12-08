@@ -553,11 +553,11 @@ async function respond(request: Request): Promise<Response> {
         "baidu",
         "brave_web",
         "sogou",
-        "so360",
+        "yahoo",
         "yandex",
       ],
       available_free_sources: ["duckduckgo", "you"],
-      max_engines: 4,
+      max_engines: 7,
     });
   if (endpoint.endsWith("/web/connect"))
     return Response.json({

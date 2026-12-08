@@ -787,11 +787,11 @@ describe("teamhub web config and multi-engine fallback receipts", () => {
             "baidu",
             "brave_web",
             "sogou",
-            "so360",
+            "yahoo",
             "yandex",
           ],
           available_free_sources: ["duckduckgo", "you"],
-          max_engines: 4,
+          max_engines: 7,
         });
       }
       throw new Error(`unexpected call: ${url}`);
@@ -809,7 +809,7 @@ describe("teamhub web config and multi-engine fallback receipts", () => {
         "--enabled",
         "true",
         "--sources",
-        "google,bing,baidu,sogou",
+        "google,bing,baidu,sogou,yahoo",
         "--free-sources",
         "none",
         "--limit",
@@ -819,21 +819,21 @@ describe("teamhub web config and multi-engine fallback receipts", () => {
     ).toBe(0);
     expect(f.calls[1]?.body).toEqual({
       enabled: true,
-      sources: ["google", "bing", "baidu", "sogou"],
+      sources: ["google", "bing", "baidu", "sogou", "yahoo"],
       free_sources: [],
       limit: 15,
     });
     expect(JSON.parse(f.output.join(""))).toMatchObject({
       enabled: true,
-      sources: ["google", "bing", "baidu", "sogou"],
+      sources: ["google", "bing", "baidu", "sogou", "yahoo"],
       free_sources: [],
       limit: 15,
-      max_engines: 4,
+      max_engines: 7,
     });
   });
 
   it.each([
-    [["web", "config", "--sources", "google,bing,baidu,sogou,yandex"]],
+    [["web", "config", "--sources", "so360"]],
     [["web", "config", "--sources", "360"]],
     [["web", "config", "--sources", "google,google"]],
     [["web", "config", "--free-sources", "bing"]],
@@ -863,7 +863,7 @@ describe("teamhub web config and multi-engine fallback receipts", () => {
             next: ["browser_search", "connect_web_backend"],
             local_search: {
               enabled: true,
-              sources: ["google", "baidu", "so360"],
+              sources: ["google", "baidu", "yahoo"],
               free_sources: ["duckduckgo", "you"],
               limit: 12,
             },
@@ -874,9 +874,9 @@ describe("teamhub web config and multi-engine fallback receipts", () => {
             query: "rust 1.86",
             limit: 12,
             channel: "anonymous_headless",
-            sources: ["google", "baidu", "so360"],
+            sources: ["google", "baidu", "yahoo"],
             free_sources: ["duckduckgo", "you"],
-            deadline_ms: 12_000,
+            deadline_ms: 15_000,
           });
           return Response.json({
             channel: "anonymous_headless",

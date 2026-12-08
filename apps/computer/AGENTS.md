@@ -355,7 +355,7 @@
     searches never starve page-open requests, blocks every intranet, loopback,
     link-local, ULA, and cloud-IMDS host or redirect via CDP `Fetch.enable`,
     and supports parallel multi-engine local search (`google`, `bing`, `baidu`,
-    `brave_web`, `sogou`, `so360`, `yandex`, up to 4 engines/search) merged
+    `brave_web`, `sogou`, `yahoo`, `yandex`) merged
     concurrently with local HTTP keyless free sources (`duckduckgo`, `you`) run
     directly from the user's own IP (zero browser slots, zero TeamHub egress),
     with consensus + RRF ranking and opaque-redirect-safe deduplication.

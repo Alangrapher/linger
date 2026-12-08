@@ -729,10 +729,10 @@ func (p *HeadlessPool) runIsolatedPage(ctx context.Context, inst *headlessInstan
 		return PageObservation{}, nil, fmt.Errorf("navigation failed: %s", navResp.ErrorText)
 	}
 
-	// Wait for loadEventFired while reserving at least 2s for DOM extraction.
+	// Wait for loadEventFired while reserving at least 1s for DOM extraction.
 	waitDeadline := time.Now().Add(p.opts.OpenTimeout)
 	if dl, ok := ctx.Deadline(); ok {
-		waitDeadline = dl.Add(-2 * time.Second)
+		waitDeadline = dl.Add(-1 * time.Second)
 	}
 	if waitFor := time.Until(waitDeadline); waitFor > 0 {
 		timer := time.NewTimer(waitFor)
@@ -929,6 +929,18 @@ func unwrapSearchResultURL(rawURL string) string {
 			}
 		}
 	}
+	if (host == "r.search.yahoo.com" || strings.HasSuffix(host, ".search.yahoo.com")) && strings.Contains(parsed.RawPath+parsed.Path, "/RU=") {
+		rawPath := parsed.EscapedPath()
+		if idx := strings.Index(rawPath, "/RU="); idx >= 0 {
+			rest := rawPath[idx+4:]
+			if end := strings.Index(rest, "/"); end >= 0 {
+				rest = rest[:end]
+			}
+			if decoded, decErr := url.QueryUnescape(rest); decErr == nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(decoded)), "http") {
+				return unwrapSearchResultURL(decoded)
+			}
+		}
+	}
 	return parsed.String()
 }
 
@@ -985,12 +997,12 @@ func isSearchEngineInternalURL(engine, rawURL string) bool {
 			return true
 		}
 	}
-	if engine == "so360" {
+	if engine == "yahoo" {
 		switch host {
-		case "www.so.com", "so.com", "i.360.cn", "login.360.cn":
-			if (host == "www.so.com" || host == "so.com") && strings.HasPrefix(parsed.Path, "/link") {
-				return false
-			}
+		case "search.yahoo.com", "www.yahoo.com", "yahoo.com", "login.yahoo.com", "guce.yahoo.com", "consent.yahoo.com", "help.yahoo.com":
+			return true
+		}
+		if strings.HasSuffix(host, ".search.yahoo.com") && host != "r.search.yahoo.com" {
 			return true
 		}
 	}
@@ -1133,19 +1145,15 @@ const serpExtractJS = `(() => {
         unresolved
       });
     });
-  } else if (host.includes('so.com')) {
-    document.querySelectorAll('ul.result li.res-list').forEach((item) => {
-      const a = item.querySelector('h3 a[href], .res-title a[href]');
+  } else if (host.includes('search.yahoo.com')) {
+    document.querySelectorAll('#web ol li div.dd.algo, #web ol li div.algo, div.dd.algo').forEach((item) => {
+      const a = item.querySelector('h3.title a[href], h3 a[href], a.ac-algo[href]');
       if (!a) return;
-      const mdurl = (a.getAttribute('data-mdurl') || '').trim();
-      const rawUrl = mdurl && /^https?:\/\//i.test(mdurl) ? mdurl : (a.href || '');
-      const unresolved = !(mdurl && /^https?:\/\//i.test(mdurl)) && /so\.com\/link/i.test(rawUrl);
-      const snippetEl = item.querySelector('.res-desc, .res-rich, p');
+      const snippetEl = item.querySelector('.compText, .compText p, p');
       links.push({
         title: (a.innerText || a.textContent || '').trim(),
-        url: rawUrl,
-        snippet: snippetEl ? (snippetEl.innerText || snippetEl.textContent || '').trim() : '',
-        unresolved
+        url: a.href || '',
+        snippet: snippetEl ? (snippetEl.innerText || snippetEl.textContent || '').trim() : ''
       });
     });
   } else if (host.includes('yandex.')) {
