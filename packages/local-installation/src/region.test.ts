@@ -17,6 +17,7 @@ import {
   FALLBACK_TTL_MS,
   forcedRegion,
   formatRegionDownloadEvent,
+  networkFingerprint,
   PROBE_TTL_MS,
   readCachedRegion,
   recordRegionFallback,
@@ -29,7 +30,21 @@ import {
 } from "./region.js";
 
 const roots: string[] = [];
-beforeEach(() => vi.stubEnv("SIMPLEX_REGION", ""));
+beforeEach(() => {
+  vi.stubEnv("SIMPLEX_REGION", "");
+  for (const key of [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+  ]) {
+    vi.stubEnv(key, "");
+  }
+});
 afterEach(async () => {
   vi.unstubAllEnvs();
   for (const root of roots.splice(0))
@@ -857,4 +872,238 @@ it("ignores a symlink region.json", async () => {
   await symlink(outside, regionFile(directory));
   expect(await readCachedRegion(directory)).toBeUndefined();
   expect(await cachedRegion(directory)).toBeUndefined();
+});
+
+it("computes networkFingerprint byte-for-byte identically to localmodels", () => {
+  expect(networkFingerprint({})).toBe("direct");
+  expect(
+    networkFingerprint({
+      PATH: "/usr/bin",
+      HTTPS_PROXY: "   ",
+      FTP_PROXY: "http://127.0.0.1:2121",
+      LINGER_SYSTEM_HTTPS_PROXY: "http://127.0.0.1:7890",
+    }),
+  ).toBe("direct");
+  expect(networkFingerprint({ HTTPS_PROXY: "http://127.0.0.1:7890" })).toBe(
+    "proxy:d8e2a98a915ac8d5",
+  );
+  expect(
+    networkFingerprint({
+      https_proxy: " http://127.0.0.1:7890 ",
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+    }),
+  ).toBe("proxy:d8e2a98a915ac8d5");
+  expect(
+    networkFingerprint({
+      NO_PROXY: "localhost,127.0.0.1",
+      HTTP_PROXY: "http://127.0.0.1:7890",
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+      all_proxy: "socks5://127.0.0.1:7891",
+    }),
+  ).toBe("proxy:8d924ced2cd5e761");
+  expect(
+    networkFingerprint({
+      http_proxy: "http://127.0.0.1:8080",
+      HTTP_PROXY: "http://127.0.0.1:8081",
+    }),
+  ).toBe("proxy:54b33231b38a4716");
+});
+
+it("tags npm-only probes with ecosystems.npm (without model_hub) and drops stale probe metadata", async () => {
+  const globalHome = await home();
+  await mkdir(path.dirname(regionFile(globalHome)), { recursive: true });
+  await writeFile(
+    regionFile(globalHome),
+    JSON.stringify({
+      schema: REGION_SCHEMA,
+      region: "global",
+      resolved_at: new Date(Date.now() - 7 * hour).toISOString(),
+      method: "probe",
+      network_fingerprint: "direct",
+      host_net_fp: "stale-host-fp",
+      ecosystems: {
+        model_hub: {
+          region: "global",
+          name: "huggingface",
+          url: "https://huggingface.co",
+          bytes_per_second: 95450,
+          candidates: ["https://huggingface.co"],
+          measured_at: new Date(Date.now() - 7 * hour).toISOString(),
+          method: "probe",
+        },
+      },
+    }),
+  );
+
+  expect(await resolveRegion(globalHome, { fetcher: probe(16, 4096) })).toBe(
+    "global",
+  );
+  const rawGlobal = JSON.parse(
+    await readFile(regionFile(globalHome), "utf8"),
+  ) as Record<string, unknown>;
+  expect(rawGlobal).toMatchObject({
+    schema: REGION_SCHEMA,
+    region: "global",
+    method: "probe",
+    network_fingerprint: "direct",
+    ecosystems: {
+      npm: {
+        region: "global",
+        name: "npm-official",
+        url: "https://registry.npmjs.org",
+        candidates: [
+          "https://registry.npmjs.org",
+          "https://registry.npmmirror.com",
+        ],
+        measured_at: rawGlobal.resolved_at,
+        method: "probe",
+      },
+    },
+  });
+  expect(rawGlobal.host_net_fp).toBeUndefined();
+  expect(Object.keys(rawGlobal.ecosystems as Record<string, unknown>)).toEqual([
+    "npm",
+  ]);
+  expect(
+    (rawGlobal.ecosystems as { npm: { bytes_per_second: number } }).npm
+      .bytes_per_second,
+  ).toBeGreaterThan(0);
+
+  const cnHome = await home();
+  expect(await resolveRegion(cnHome, { fetcher: probe(4096, -1) })).toBe("cn");
+  const cnRecord = await read(cnHome);
+  expect(cnRecord).toMatchObject({
+    region: "cn",
+    method: "probe",
+    network_fingerprint: "direct",
+    ecosystems: {
+      npm: {
+        region: "cn",
+        name: "npm-npmmirror",
+        url: "https://registry.npmmirror.com",
+        candidates: ["https://registry.npmmirror.com"],
+        measured_at: cnRecord.resolved_at,
+        method: "probe",
+      },
+    },
+  });
+});
+
+it("prunes conflicting ecosystems and stale host_net_fp on region fallback", async () => {
+  const directory = await home();
+  const nowIso = new Date().toISOString();
+  await mkdir(path.dirname(regionFile(directory)), { recursive: true });
+  await writeFile(
+    regionFile(directory),
+    JSON.stringify({
+      schema: REGION_SCHEMA,
+      region: "global",
+      resolved_at: nowIso,
+      method: "probe",
+      network_fingerprint: "direct",
+      host_net_fp: "21662168a01e3057",
+      ecosystems: {
+        pypi: {
+          region: "cn",
+          name: "pypi-tencent",
+          url: "https://mirrors.cloud.tencent.com/pypi/simple/",
+          bytes_per_second: 154082,
+          candidates: ["https://mirrors.cloud.tencent.com/pypi/simple/"],
+          measured_at: nowIso,
+          method: "probe",
+        },
+        model_hub: {
+          region: "global",
+          name: "huggingface",
+          url: "https://huggingface.co",
+          bytes_per_second: 95450,
+          candidates: ["https://huggingface.co"],
+          measured_at: nowIso,
+          method: "probe",
+        },
+        npm: {
+          region: "global",
+          name: "npm-official",
+          url: "https://registry.npmjs.org",
+          bytes_per_second: 0,
+          candidates: ["https://registry.npmjs.org"],
+          measured_at: nowIso,
+          method: "probe",
+        },
+      },
+    }),
+  );
+
+  expect(await recordRegionFallback(directory, "cn")).toBe(true);
+  const updated = JSON.parse(
+    await readFile(regionFile(directory), "utf8"),
+  ) as Record<string, unknown>;
+  expect(updated).toMatchObject({
+    schema: REGION_SCHEMA,
+    region: "cn",
+    method: "fallback",
+    network_fingerprint: "direct",
+  });
+  expect(updated.host_net_fp).toBeUndefined();
+  expect(Object.keys(updated.ecosystems as Record<string, unknown>)).toEqual([
+    "pypi",
+  ]);
+
+  // Flipping back to global drops the cn-only pypi ecosystem and omits ecosystems.
+  expect(await recordRegionFallback(directory, "global")).toBe(true);
+  const flippedBack = JSON.parse(
+    await readFile(regionFile(directory), "utf8"),
+  ) as Record<string, unknown>;
+  expect(flippedBack.ecosystems).toBeUndefined();
+});
+
+it("invalidates probe and fallback cache on network_fingerprint mismatch while keeping user and legacy records", async () => {
+  const probeHome = await home();
+  await saved(probeHome, {
+    region: "global",
+    method: "probe",
+    network_fingerprint: "direct",
+  });
+  expect(await readCachedRegion(probeHome)).toBe("global");
+
+  vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:7890");
+  expect(await readCachedRegion(probeHome)).toBeUndefined();
+  expect(await cachedRegion(probeHome)).toBeUndefined();
+
+  const fetcher = probe(4096, 16);
+  expect(await resolveRegion(probeHome, { fetcher })).toBe("cn");
+  expect(fetcher).toHaveBeenCalled();
+  expect(await read(probeHome)).toMatchObject({
+    region: "cn",
+    method: "probe",
+    network_fingerprint: "proxy:d8e2a98a915ac8d5",
+  });
+
+  // Fallback cache is also invalidated when proxy state changes.
+  const fallbackHome = await home();
+  await saved(fallbackHome, {
+    region: "cn",
+    method: "fallback",
+    network_fingerprint: "direct",
+  });
+  expect(await readCachedRegion(fallbackHome)).toBeUndefined();
+
+  // Legacy records without network_fingerprint remain valid.
+  const legacyHome = await home();
+  await saved(legacyHome, { region: "cn", method: "probe" });
+  expect(await readCachedRegion(legacyHome)).toBe("cn");
+  expect(await cachedRegion(legacyHome)).toBe("cn");
+
+  // User preference is never invalidated by proxy changes.
+  const userHome = await home();
+  await saved(userHome, {
+    region: "cn",
+    method: "user",
+    network_fingerprint: "direct",
+  });
+  expect(await readCachedRegion(userHome)).toBe("cn");
+  expect(await cachedRegion(userHome)).toBe("cn");
+  const userFetcher = probe(1, 4096);
+  expect(await resolveRegion(userHome, { fetcher: userFetcher })).toBe("cn");
+  expect(userFetcher).not.toHaveBeenCalled();
 });

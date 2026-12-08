@@ -44,7 +44,7 @@ func ReadDownloadSourceState(environment map[string]string, regionFile string, n
 			ResolvedAt: record.ResolvedAt,
 		}
 	}
-	if ok && regionRecordFresh(record, now) && (record.Method == "probe" || record.Method == "fallback") {
+	if ok && regionRecordFresh(record, now) && regionRecordMatchesNetwork(record, environment) && (record.Method == "probe" || record.Method == "fallback") {
 		return DownloadSourceState{
 			Preference: "auto", EffectiveRegion: record.Region,
 			Method: record.Method, ResolvedAt: record.ResolvedAt,

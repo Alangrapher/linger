@@ -49,12 +49,18 @@ type CustomHubSearchRequest struct {
 	// HuggingFaceToken and ModelScopeToken are transient read-only credentials.
 	HuggingFaceToken string
 	ModelScopeToken  string
-	// Region is cn or global. Empty reads Env["SIMPLEX_REGION"], then global.
+	// Region is cn or global. Empty or "auto" consults Env["SIMPLEX_REGION"],
+	// then runtime/region.json (from RegionFile or
+	// RegionFile(Env["LINGER_LOCALMODELS_STATE"])), defaulting to global.
 	Region string
+	// RegionFile is runtime/region.json consulted when Region and
+	// Env["SIMPLEX_REGION"] are unset or "auto".
+	RegionFile string
 	// HFEndpoint is the Hugging Face API origin. Callers copy HF_ENDPOINT here;
 	// this package does not read that variable itself.
 	HFEndpoint string
-	// Env supplies SIMPLEX_REGION when Region is empty.
+	// Env supplies SIMPLEX_REGION, proxy settings, and optional
+	// LINGER_LOCALMODELS_STATE when Region or RegionFile is empty.
 	Env map[string]string
 	// Platform and Arch override the host for compatibility tagging.
 	Platform string
@@ -640,10 +646,15 @@ func resolveSearchRegion(req CustomHubSearchRequest) string {
 	if region := parseExplicitRegion(req.Region); region != "" {
 		return region
 	}
-	if raw, ok := lookupEnvCaseInsensitive(req.Env, "SIMPLEX_REGION"); ok {
-		if region := parseExplicitRegion(raw); region != "" {
-			return region
+	regionFile := strings.TrimSpace(req.RegionFile)
+	if regionFile == "" {
+		if stateDir, ok := lookupEnvCaseInsensitive(req.Env, "LINGER_LOCALMODELS_STATE"); ok && strings.TrimSpace(stateDir) != "" {
+			regionFile = RegionFile(strings.TrimSpace(stateDir))
 		}
+	}
+	state := ReadDownloadSourceState(req.Env, regionFile, time.Now().UTC())
+	if state.EffectiveRegion != "" {
+		return state.EffectiveRegion
 	}
 	return "global"
 }

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -460,6 +462,120 @@ func TestSearchCustomHubBoundsMalformedAndOversizedResponses(t *testing.T) {
 			t.Fatalf("limit = %s", limit)
 		}
 	})
+}
+
+func TestResolveSearchRegionConsultsRegionFile(t *testing.T) {
+	writeRegion := func(t *testing.T, path string, payload map[string]any) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "runtime", "localmodels", "state")
+	regionPath := RegionFile(stateDir)
+	now := time.Now().UTC()
+
+	writeRegion(t, regionPath, map[string]any{
+		"schema":              regionSchema,
+		"region":              "cn",
+		"resolved_at":         now.Format(time.RFC3339Nano),
+		"method":              "probe",
+		"network_fingerprint": "direct",
+	})
+
+	// Explicit RegionFile and auto/unset SIMPLEX_REGION resolve from region.json.
+	if got := resolveSearchRegion(CustomHubSearchRequest{RegionFile: regionPath}); got != "cn" {
+		t.Fatalf("RegionFile probe = %q, want cn", got)
+	}
+	if got := resolveSearchRegion(CustomHubSearchRequest{
+		Region:     "auto",
+		RegionFile: regionPath,
+		Env:        map[string]string{"SIMPLEX_REGION": "auto"},
+	}); got != "cn" {
+		t.Fatalf("auto + RegionFile = %q, want cn", got)
+	}
+
+	// Falls back to Env["LINGER_LOCALMODELS_STATE"] when RegionFile is empty.
+	if got := resolveSearchRegion(CustomHubSearchRequest{
+		Env: map[string]string{"LINGER_LOCALMODELS_STATE": stateDir},
+	}); got != "cn" {
+		t.Fatalf("LINGER_LOCALMODELS_STATE = %q, want cn", got)
+	}
+
+	// Explicit req.Region and Env["SIMPLEX_REGION"] override region.json.
+	if got := resolveSearchRegion(CustomHubSearchRequest{
+		Region:     "global",
+		RegionFile: regionPath,
+	}); got != "global" {
+		t.Fatalf("explicit req.Region = %q, want global", got)
+	}
+	if got := resolveSearchRegion(CustomHubSearchRequest{
+		RegionFile: regionPath,
+		Env:        map[string]string{"SIMPLEX_REGION": "global"},
+	}); got != "global" {
+		t.Fatalf("explicit SIMPLEX_REGION = %q, want global", got)
+	}
+
+	// Mismatched network_fingerprint invalidates probe cache -> defaults to global.
+	if got := resolveSearchRegion(CustomHubSearchRequest{
+		RegionFile: regionPath,
+		Env:        map[string]string{"HTTPS_PROXY": "http://127.0.0.1:7890"},
+	}); got != "global" {
+		t.Fatalf("mismatched fingerprint probe = %q, want global", got)
+	}
+
+	// Expired probe cache defaults to global.
+	writeRegion(t, regionPath, map[string]any{
+		"schema":              regionSchema,
+		"region":              "cn",
+		"resolved_at":         now.Add(-7 * time.Hour).Format(time.RFC3339Nano),
+		"method":              "probe",
+		"network_fingerprint": "direct",
+	})
+	if got := resolveSearchRegion(CustomHubSearchRequest{RegionFile: regionPath}); got != "global" {
+		t.Fatalf("expired probe = %q, want global", got)
+	}
+
+	// User preference survives age and proxy changes and drives SearchCustomHub endpoints.
+	writeRegion(t, regionPath, map[string]any{
+		"schema":              regionSchema,
+		"region":              "cn",
+		"resolved_at":         now.Add(-48 * time.Hour).Format(time.RFC3339Nano),
+		"method":              "user",
+		"network_fingerprint": "direct",
+	})
+	var hosts []string
+	_, err := SearchCustomHub(context.Background(), CustomHubSearchRequest{
+		Hub:        "huggingface",
+		Query:      "qwen",
+		Format:     "gguf",
+		RegionFile: regionPath,
+		Env:        map[string]string{"HTTPS_PROXY": "http://127.0.0.1:7890"},
+		roundTripper: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hosts = append(hosts, r.URL.Hostname())
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`[]`)),
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hosts) == 0 || hosts[0] != "hf-mirror.com" {
+		t.Fatalf("user cn preference hosts = %v, want hf-mirror.com first", hosts)
+	}
 }
 
 type atomicAuth struct {

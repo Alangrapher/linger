@@ -2599,9 +2599,11 @@ func applyDiskLibraryJob(snapshot *wire.LocalModelsSnapshot, job diskLibraryJob)
 				step = "verify"
 			}
 			var ratePtr *uint64
+			source := ""
 			if step == "download" {
 				rate := job.BytesPerSecond
 				ratePtr = &rate
+				source = clip(strings.TrimSpace(job.Source), 200)
 			}
 			prevState := model.State
 			prevStep := ""
@@ -2613,6 +2615,7 @@ func applyDiskLibraryJob(snapshot *wire.LocalModelsSnapshot, job diskLibraryJob)
 				model.Download.DoneBytes == job.Done &&
 				model.Download.TotalBytes == job.Total &&
 				equalUint64Ptr(model.Download.BytesPerSecond, ratePtr) &&
+				model.Download.Source == source &&
 				model.Endpoint == nil && model.ConcurrencyProbing == nil &&
 				model.Error == nil && model.Note == nil {
 				return false, false
@@ -2623,6 +2626,7 @@ func applyDiskLibraryJob(snapshot *wire.LocalModelsSnapshot, job diskLibraryJob)
 				DoneBytes:      job.Done,
 				TotalBytes:     job.Total,
 				BytesPerSecond: ratePtr,
+				Source:         source,
 			}
 			model.Endpoint = nil
 			model.ConcurrencyProbing = nil

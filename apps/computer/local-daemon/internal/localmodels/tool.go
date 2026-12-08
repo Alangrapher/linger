@@ -6,10 +6,13 @@ package localmodels
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,10 +28,52 @@ const (
 )
 
 type regionRecord struct {
-	Schema     string `json:"schema"`
-	Region     string `json:"region"`
-	ResolvedAt string `json:"resolved_at"`
-	Method     string `json:"method"`
+	Schema             string `json:"schema"`
+	Region             string `json:"region"`
+	ResolvedAt         string `json:"resolved_at"`
+	Method             string `json:"method"`
+	NetworkFingerprint string `json:"network_fingerprint"`
+}
+
+// networkFingerprint computes the opaque proxy-environment digest shared with
+// localmodels (`mirrors.network_fingerprint`) and `@linger/local-installation`.
+func networkFingerprint(environment map[string]string) string {
+	seen := make(map[string]struct{}, 4)
+	items := make([]string, 0, 4)
+	for key, value := range environment {
+		lower := strings.ToLower(key)
+		switch lower {
+		case "http_proxy", "https_proxy", "all_proxy", "no_proxy":
+		default:
+			continue
+		}
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		entry := lower + "=" + trimmed
+		if _, exists := seen[entry]; exists {
+			continue
+		}
+		seen[entry] = struct{}{}
+		items = append(items, entry)
+	}
+	if len(items) == 0 {
+		return "direct"
+	}
+	slices.Sort(items)
+	sum := sha256.Sum256([]byte(strings.Join(items, "\n")))
+	return "proxy:" + hex.EncodeToString(sum[:])[:16]
+}
+
+func regionRecordMatchesNetwork(rec regionRecord, environment map[string]string) bool {
+	if rec.Method == "user" || rec.Method == "env" {
+		return true
+	}
+	if rec.NetworkFingerprint == "" {
+		return true
+	}
+	return rec.NetworkFingerprint == networkFingerprint(environment)
 }
 
 // RegionFile returns the shared runtime/region.json file sibling to the

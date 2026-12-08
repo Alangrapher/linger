@@ -1,12 +1,17 @@
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { orderByRegion, sourceRegion, type Region } from "@linger/service-kit";
+import { sha256Hex } from "@linger/service-kit/node";
 import {
   downloadVerified,
   type DownloadDiagnosticEvent,
   type DownloadTiming,
 } from "./download.js";
-import { npmMirrorRegistry, probeNpmRegistries } from "./npm-registry.js";
+import {
+  npmMirrorRegistry,
+  npmRegistry,
+  probeNpmRegistries,
+} from "./npm-registry.js";
 import { atomicPrivate, privateDirectory } from "./private-files.js";
 
 export type { Region };
@@ -91,12 +96,54 @@ const NETWORK_SWITCH_REASONS = new Set([
   "HTTP 504",
 ]);
 
+export interface RegionEcosystemRecord {
+  region: Region;
+  name: string;
+  url: string;
+  bytes_per_second: number;
+  candidates: string[];
+  measured_at: string;
+  method: RegionRecordMethod;
+}
+
 export interface RegionRecord {
   schema: typeof REGION_SCHEMA;
   region: Region;
   /** ISO 8601 UTC. */
   resolved_at: string;
   method: RegionRecordMethod;
+  network_fingerprint?: string;
+  ecosystems?: Record<string, RegionEcosystemRecord>;
+}
+
+const PROXY_ENV_NAMES = new Set([
+  "http_proxy",
+  "https_proxy",
+  "all_proxy",
+  "no_proxy",
+]);
+
+/**
+ * Opaque SHA-256 fingerprint of active proxy environment settings, or
+ * `"direct"` when none are set. Matches localmodels's
+ * `mirrors.network_fingerprint` byte-for-byte.
+ */
+export function networkFingerprint(
+  environment: NodeJS.ProcessEnv = process.env,
+): string {
+  const unique = new Set<string>();
+  for (const [key, value] of Object.entries(environment)) {
+    const lower = key.toLowerCase();
+    if (!PROXY_ENV_NAMES.has(lower)) continue;
+    const trimmed = value?.trim();
+    if (!trimmed) continue;
+    unique.add(`${lower}=${trimmed}`);
+  }
+  if (unique.size === 0) return "direct";
+  const canonical = [...unique]
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    .join("\n");
+  return `proxy:${sha256Hex(canonical).slice(0, 16)}`;
 }
 
 /** Where a home keeps its resolved download region. */
@@ -144,8 +191,8 @@ async function readRecord(
   if (!value || typeof value !== "object" || Array.isArray(value))
     return undefined;
   const record = value as Record<string, unknown>;
-  // Unknown keys such as host_net_fp stay on the object so a rewrite can
-  // keep them; they never decide whether the record is valid.
+  // Unknown keys stay on the object when read; save() prunes stale probe
+  // metadata (mismatched ecosystems and host_net_fp) before rewriting.
   return record.schema === REGION_SCHEMA &&
     isRegion(record.region) &&
     isRecordMethod(record.method) &&
@@ -164,26 +211,104 @@ function fresh(record: RegionRecord, now: number): boolean {
 /**
  * Returns the cached download region saved in `<home>/runtime/region.json`
  * without performing any network probe. A user record does not expire. A
- * probe expires after 6 hours and a fallback after 1 hour. A method:env
- * record is ignored unless the process environment still forces that region.
+ * probe expires after 6 hours and a fallback after 1 hour, and either is
+ * invalidated when a stored `network_fingerprint` disagrees with the active
+ * proxy environment. A method:env record is ignored unless the process
+ * environment still forces that region.
  */
 export async function readCachedRegion(
   home: string,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<Region | undefined> {
   // A leftover method:env record is not a preference. The live environment
   // is checked by forcedRegion; this read must not keep it after unset.
-  return usableSaved(await readRecord(regionFile(home)), Date.now())?.region;
+  return usableSaved(
+    await readRecord(regionFile(home)),
+    Date.now(),
+    environment,
+  )?.region;
+}
+
+function fingerprintMatches(
+  saved: StoredRegionRecord,
+  environment: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const stored = saved.network_fingerprint;
+  if (typeof stored !== "string" || !stored) return true;
+  return stored === networkFingerprint(environment);
 }
 
 function usableSaved(
   saved: StoredRegionRecord | undefined,
   now: number,
+  environment: NodeJS.ProcessEnv = process.env,
 ): StoredRegionRecord | undefined {
   if (!saved || !fresh(saved, now)) return undefined;
   // env is re-read from the process environment; a leftover file must not
   // skip a probe after that variable is unset.
-  if (saved.method === "env" && !forcedRegion()) return undefined;
+  if (saved.method === "env" && !forcedRegion(environment)) return undefined;
+  if (
+    (saved.method === "probe" || saved.method === "fallback") &&
+    !fingerprintMatches(saved, environment)
+  ) {
+    return undefined;
+  }
   return saved;
+}
+
+function normalizeMirrorUrl(registry: string): string {
+  return registry.replace(/\/+$/, "");
+}
+
+function buildNpmEcosystemRecord(
+  region: Region,
+  probes: readonly RegionProbeRate[],
+  measuredAt: string,
+): RegionEcosystemRecord {
+  const url = normalizeMirrorUrl(
+    region === "cn" ? npmMirrorRegistry : npmRegistry,
+  );
+  const winner = probes[0];
+  const reachable = probes
+    .filter((entry) => entry.bytes > 0)
+    .map((entry) => normalizeMirrorUrl(entry.registry));
+  const candidates = reachable.length > 0 ? [...new Set(reachable)] : [url];
+  return {
+    region,
+    name: region === "cn" ? "npm-npmmirror" : "npm-official",
+    url,
+    bytes_per_second: Math.max(0, Math.round(winner?.bytesPerSecond ?? 0)),
+    candidates,
+    measured_at: measuredAt,
+    method: "probe",
+  };
+}
+
+function compatibleEcosystems(
+  raw: unknown,
+  region: Region,
+): Record<string, RegionEcosystemRecord> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const kept: Record<string, RegionEcosystemRecord> = {};
+  let count = 0;
+  for (const [name, entry] of Object.entries(raw)) {
+    if (
+      entry &&
+      typeof entry === "object" &&
+      !Array.isArray(entry) &&
+      (entry as Record<string, unknown>).region === region
+    ) {
+      kept[name] = entry as RegionEcosystemRecord;
+      count++;
+    }
+  }
+  return count > 0 ? kept : undefined;
+}
+
+interface SaveRegionOptions {
+  resolvedAt?: string;
+  ecosystems?: Record<string, RegionEcosystemRecord>;
+  environment?: NodeJS.ProcessEnv;
 }
 
 // The record only saves a later probe; a home that cannot hold it still
@@ -192,15 +317,43 @@ async function save(
   file: string,
   region: Region,
   method: RegionRecord["method"],
+  options: SaveRegionOptions = {},
 ) {
   const existing = await readRecord(file);
   if (existing?.method === "user") return;
+  const resolvedAt = options.resolvedAt ?? new Date().toISOString();
+  const environment = options.environment ?? process.env;
+  const fp = networkFingerprint(environment);
+  const preserved: Record<string, unknown> = existing ? { ...existing } : {};
+  delete preserved.ecosystems;
+  delete preserved.host_net_fp;
+  delete preserved.network_fingerprint;
+
+  const existingUsable = existing
+    ? usableSaved(existing, Date.now(), environment)
+    : undefined;
+  let ecosystems: Record<string, RegionEcosystemRecord> | undefined;
+  if (options.ecosystems) {
+    ecosystems = options.ecosystems;
+  } else if (existingUsable) {
+    ecosystems = compatibleEcosystems(existingUsable.ecosystems, region);
+  }
+  const keepHostFp =
+    method === "fallback" &&
+    existingUsable !== undefined &&
+    existingUsable.region === region &&
+    typeof existingUsable.host_net_fp === "string" &&
+    existingUsable.host_net_fp.length > 0;
+
   const record: StoredRegionRecord = {
-    ...(existing ?? {}),
+    ...preserved,
     schema: REGION_SCHEMA,
     region,
-    resolved_at: new Date().toISOString(),
+    resolved_at: resolvedAt,
     method,
+    network_fingerprint: fp,
+    ...(keepHostFp ? { host_net_fp: existingUsable.host_net_fp } : {}),
+    ...(ecosystems ? { ecosystems } : {}),
   };
   try {
     await privateDirectory(path.dirname(file));
@@ -214,6 +367,7 @@ interface SettledResolution {
   info: RegionResolutionInfo;
   recordMethod: RegionRecordMethod | "default";
   resolvedAtMs: number;
+  networkFingerprint: string;
 }
 
 // One resolution per home and process, so concurrent downloads share a probe.
@@ -228,18 +382,22 @@ const resolutions = new Map<string, Resolution>();
 async function settlementUsable(
   file: string,
   settled: SettledResolution,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<boolean> {
   const saved = await readRecord(file);
   if (saved) {
-    if (!fresh(saved, Date.now())) return false;
-    if (saved.method === "env" && !forcedRegion()) return false;
+    if (!usableSaved(saved, Date.now(), environment)) return false;
     return (
       saved.region === settled.info.region &&
       saved.method === settled.recordMethod
     );
   }
-  // An unsaved default must not stick for the life of a long-running process.
+  // An unsaved default must not stick for the life of a long-running process
+  // or across proxy changes.
   if (settled.recordMethod !== "default") return false;
+  if (settled.networkFingerprint !== networkFingerprint(environment)) {
+    return false;
+  }
   const age = Date.now() - settled.resolvedAtMs;
   return age >= 0 && age < FALLBACK_TTL_MS;
 }
@@ -297,7 +455,13 @@ async function resolveDetail(
       recordMethod: "default",
     };
   const region = best.registry === npmMirrorRegistry ? "cn" : "global";
-  await save(file, region, "probe");
+  const resolvedAt = new Date().toISOString();
+  await save(file, region, "probe", {
+    resolvedAt,
+    ecosystems: {
+      npm: buildNpmEcosystemRecord(region, probes, resolvedAt),
+    },
+  });
   return {
     info: { region, method: "probe", ms: elapsed(), probes },
     recordMethod: "probe",
@@ -325,6 +489,7 @@ function startResolution(file: string, fetcher: typeof fetch): Resolution {
         info: result.info,
         recordMethod: result.recordMethod,
         resolvedAtMs: Date.now(),
+        networkFingerprint: networkFingerprint(),
       };
       return result.info;
     },
@@ -461,7 +626,8 @@ export async function recordRegionFallback(
   const file = regionFile(home);
   const saved = await readRecord(file);
   if (saved?.method === "user") return false;
-  if (saved?.region === region && saved.method === "fallback") return false;
+  const usable = usableSaved(saved, Date.now());
+  if (usable?.region === region && usable.method === "fallback") return false;
   const info: RegionResolutionInfo = { region, method: "fallback", ms: 0 };
   resolutions.set(file, {
     promise: Promise.resolve(info),
@@ -469,6 +635,7 @@ export async function recordRegionFallback(
       info,
       recordMethod: "fallback",
       resolvedAtMs: Date.now(),
+      networkFingerprint: networkFingerprint(),
     },
     controller: undefined,
     waiters: 0,

@@ -99,3 +99,148 @@ func TestSetDownloadSourcePreferenceRewritesALooseRegionFile(t *testing.T) {
 		t.Fatalf("permissions = %o", info.Mode().Perm())
 	}
 }
+
+func TestNetworkFingerprintMatchesLocalmodelsParity(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{
+			name: "empty",
+			env:  nil,
+			want: "direct",
+		},
+		{
+			name: "unrelated_and_blank",
+			env: map[string]string{
+				"PATH":                      "/usr/bin",
+				"HTTPS_PROXY":               "   ",
+				"FTP_PROXY":                 "http://127.0.0.1:2121",
+				"LINGER_SYSTEM_HTTPS_PROXY": "http://127.0.0.1:7890",
+			},
+			want: "direct",
+		},
+		{
+			name: "single_https_proxy",
+			env: map[string]string{
+				"HTTPS_PROXY": "http://127.0.0.1:7890",
+			},
+			want: "proxy:d8e2a98a915ac8d5",
+		},
+		{
+			name: "trimmed_and_case_dedup",
+			env: map[string]string{
+				"https_proxy": " http://127.0.0.1:7890 ",
+				"HTTPS_PROXY": "http://127.0.0.1:7890",
+			},
+			want: "proxy:d8e2a98a915ac8d5",
+		},
+		{
+			name: "multi_proxy_sorted",
+			env: map[string]string{
+				"NO_PROXY":    "localhost,127.0.0.1",
+				"HTTP_PROXY":  "http://127.0.0.1:7890",
+				"HTTPS_PROXY": "http://127.0.0.1:7890",
+				"all_proxy":   "socks5://127.0.0.1:7891",
+			},
+			want: "proxy:8d924ced2cd5e761",
+		},
+		{
+			name: "distinct_case_values",
+			env: map[string]string{
+				"http_proxy": "http://127.0.0.1:8080",
+				"HTTP_PROXY": "http://127.0.0.1:8081",
+			},
+			want: "proxy:54b33231b38a4716",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := networkFingerprint(tc.env); got != tc.want {
+				t.Fatalf("networkFingerprint(%v) = %q, want %q", tc.env, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadDownloadSourceStateValidatesNetworkFingerprint(t *testing.T) {
+	now := time.Now().UTC()
+	resolved := now.Format(time.RFC3339Nano)
+	proxyEnv := map[string]string{"HTTPS_PROXY": "http://127.0.0.1:7890"}
+	proxyFP := networkFingerprint(proxyEnv)
+
+	write := func(t *testing.T, payload map[string]any) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "region.json")
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	t.Run("probe matching fingerprint is reused and mismatched is invalidated", func(t *testing.T) {
+		path := write(t, map[string]any{
+			"schema":              regionSchema,
+			"region":              "cn",
+			"resolved_at":         resolved,
+			"method":              "probe",
+			"network_fingerprint": "direct",
+		})
+		if got := ReadDownloadSourceState(nil, path, now); got.EffectiveRegion != "cn" || got.Method != "probe" {
+			t.Fatalf("direct probe state = %+v, want cn/probe", got)
+		}
+		if got := ReadDownloadSourceState(proxyEnv, path, now); got.EffectiveRegion != "" || got.Method != "" || got.Preference != "auto" {
+			t.Fatalf("mismatched proxy probe state = %+v, want empty effective region", got)
+		}
+	})
+
+	t.Run("fallback validates fingerprint symmetrically", func(t *testing.T) {
+		path := write(t, map[string]any{
+			"schema":              regionSchema,
+			"region":              "cn",
+			"resolved_at":         resolved,
+			"method":              "fallback",
+			"network_fingerprint": proxyFP,
+		})
+		if got := ReadDownloadSourceState(proxyEnv, path, now); got.EffectiveRegion != "cn" || got.Method != "fallback" {
+			t.Fatalf("matching proxy fallback state = %+v, want cn/fallback", got)
+		}
+		if got := ReadDownloadSourceState(nil, path, now); got.EffectiveRegion != "" || got.Method != "" {
+			t.Fatalf("mismatched direct fallback state = %+v, want empty effective region", got)
+		}
+	})
+
+	t.Run("legacy file without network_fingerprint stays valid", func(t *testing.T) {
+		path := write(t, map[string]any{
+			"schema":      regionSchema,
+			"region":      "cn",
+			"resolved_at": resolved,
+			"method":      "probe",
+		})
+		if got := ReadDownloadSourceState(proxyEnv, path, now); got.EffectiveRegion != "cn" || got.Method != "probe" {
+			t.Fatalf("legacy probe state = %+v, want cn/probe", got)
+		}
+	})
+
+	t.Run("user preference and env override are never invalidated by fingerprint mismatch", func(t *testing.T) {
+		path := write(t, map[string]any{
+			"schema":              regionSchema,
+			"region":              "cn",
+			"resolved_at":         now.Add(-48 * time.Hour).Format(time.RFC3339Nano),
+			"method":              "user",
+			"network_fingerprint": "direct",
+		})
+		if got := ReadDownloadSourceState(proxyEnv, path, now); got.EffectiveRegion != "cn" || got.Preference != "cn" || got.Method != "user" {
+			t.Fatalf("user state under proxy = %+v, want cn/user", got)
+		}
+		envForced := map[string]string{"SIMPLEX_REGION": "global", "HTTPS_PROXY": "http://127.0.0.1:7890"}
+		if got := ReadDownloadSourceState(envForced, path, now); got.EffectiveRegion != "global" || !got.EnvForced || got.Method != "env" {
+			t.Fatalf("env forced state under proxy = %+v, want global/env", got)
+		}
+	})
+}
