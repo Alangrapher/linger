@@ -1002,4 +1002,67 @@ describe("teamhub web config and multi-engine fallback receipts", () => {
       "Local search: enabled (engines: google, bing, baidu; parallel free: duckduckgo, you; limit: 10). Configure with teamhub web config.",
     );
   });
+
+  it("retries without client_fallback_receipt against an older strict-JSON TeamHub server", async () => {
+    const f = await makeFixture(
+      (url, body) => {
+        if (url.endsWith("/api/agent/v1/web/search")) {
+          const req = (body ?? {}) as Record<string, unknown>;
+          if ("client_fallback_receipt" in req) {
+            return teamHubError(400, "invalid_input", {});
+          }
+          return teamHubError(503, "dependency_unavailable", {
+            reason: "no_search_provider_key",
+            tip_posted: "setup_tip",
+            next: ["browser_search", "connect_web_backend"],
+          });
+        }
+        if (url === "http://127.0.0.1:43123/v1/web/search") {
+          return Response.json({
+            channel: "anonymous_headless",
+            engine: "bing",
+            engines_used: ["bing", "duckduckgo"],
+            query: "legacy server",
+            signal: "ok",
+            results: [
+              {
+                title: "Legacy OK",
+                url: "https://example.com/legacy",
+                snippet: "Worked seamlessly.",
+              },
+            ],
+          });
+        }
+        throw new Error(`unexpected call: ${url}`);
+      },
+      {
+        withBridge: true,
+        capabilities: ["anonymous_headless", "multi_engine_search"],
+      },
+    );
+
+    expect(await f.run(["web", "search", "legacy server", "--json"])).toBe(0);
+    expect(JSON.parse(f.output.join(""))).toEqual({
+      results: [
+        {
+          title: "Legacy OK",
+          url: "https://example.com/legacy",
+          snippet: "Worked seamlessly.",
+        },
+      ],
+      engines_used: ["bing", "duckduckgo"],
+    });
+    // First search rejected unknown field, second succeeded into fallback, and
+    // no duplicate /search-notices was sent because old TeamHub set tip_posted.
+    expect(f.calls.map((c) => c.url)).toEqual([
+      "https://teamhub.example/api/agent/v1/web/search",
+      "https://teamhub.example/api/agent/v1/web/search",
+      "http://127.0.0.1:43123/v1/web/search",
+    ]);
+    expect(f.calls[0]?.body).toEqual({
+      query: "legacy server",
+      client_fallback_receipt: true,
+    });
+    expect(f.calls[1]?.body).toEqual({ query: "legacy server" });
+  });
 });

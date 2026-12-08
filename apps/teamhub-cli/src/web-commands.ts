@@ -892,25 +892,45 @@ const webSearch: CommandDefinition = {
   execute: async (input, context) => {
     const namedBackend =
       typeof input.backend === "string" && input.backend.length > 0;
-    try {
+    const callSearch = async (body: Json) => {
       const result = (await teamHubData(
         context.client.api.POST("/api/agent/v1/web/search", {
-          body: (namedBackend
-            ? input
-            : { ...input, client_fallback_receipt: true }) as never,
+          body: body as never,
         }),
       )) as Json;
       return { results: Array.isArray(result.results) ? result.results : [] };
+    };
+    try {
+      return await callSearch(
+        namedBackend ? input : { ...input, client_fallback_receipt: true },
+      );
     } catch (error) {
+      // Older TeamHub servers decode /web/search with DisallowUnknownFields
+      // and reject client_fallback_receipt with 400 invalid_input. Retry once
+      // without the flag so a newer CLI stays compatible with older servers.
+      let finalError: unknown = error;
       if (
         !namedBackend &&
         error instanceof CliError &&
-        error.code.toLowerCase() !== "local_search_disabled" &&
-        hasNextAction(error.details, "browser_search")
+        error.code.toLowerCase() === "invalid_input" &&
+        error.details.http_status === 400 &&
+        error.details.backend === undefined
       ) {
-        return runLocalSearchFallback(input, context, error);
+        try {
+          return await callSearch(input);
+        } catch (retryError) {
+          finalError = retryError;
+        }
       }
-      webFailure(error);
+      if (
+        !namedBackend &&
+        finalError instanceof CliError &&
+        finalError.code.toLowerCase() !== "local_search_disabled" &&
+        hasNextAction(finalError.details, "browser_search")
+      ) {
+        return runLocalSearchFallback(input, context, finalError);
+      }
+      webFailure(finalError);
     }
   },
   render: (result) => {

@@ -113,8 +113,9 @@ type headlessInstance struct {
 }
 
 // HeadlessPool supervises a single lazily-started anonymous headless Chromium
-// browser with per-request isolated BrowserContexts, bounded concurrency, and
-// automatic idle shutdown + temp profile deletion.
+// browser with per-request isolated BrowserContexts, separate bounded open and
+// search concurrency lanes (openSem up to MaxConcurrentPages, searchSem up to
+// min(2, MaxConcurrentPages)), and automatic idle shutdown + temp profile deletion.
 type HeadlessPool struct {
 	opts      HeadlessOptions
 	openSem   chan struct{}
