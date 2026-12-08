@@ -75,6 +75,7 @@ export type ServiceFeature =
   | "local_models_kit_update"
   | "local_models_kit_current_engines"
   | "local_models_engine_upgrade"
+  | "local_models_gpu_arch"
   | "byok_concurrency"
   | "model_invoke_delta";
 export type JsonValue =
@@ -541,6 +542,7 @@ export type LocalModelErrorCode =
   | "DISK_INSUFFICIENT"
   | "PLATFORM_UNSUPPORTED"
   | "GPU_UNSUPPORTED"
+  | "GPU_ARCH_UNSUPPORTED"
   | "DRIVER_UPDATE_REQUIRED"
   | "RUNTIME_DEPENDENCY_MISSING"
   | "LOAD_NO_ROOM"
@@ -823,6 +825,7 @@ export type LocalModelActionRefusalCode =
   | "DISK_INSUFFICIENT"
   | "PLATFORM_UNSUPPORTED"
   | "GPU_UNSUPPORTED"
+  | "GPU_ARCH_UNSUPPORTED"
   | "DRIVER_UPDATE_REQUIRED"
   | "RUNTIME_DEPENDENCY_MISSING"
   | "LOAD_NO_ROOM"
@@ -1993,6 +1996,10 @@ export interface LocalModelGpu {
   name: string;
   total_bytes: NonNegativeInteger;
   free_bytes: NonNegativeInteger;
+  /**
+   * NVIDIA CUDA compute capability (for example 6.1 or 8.9) when detected. Sent only when runner.welcome service_features names local_models_gpu_arch.
+   */
+  compute_capability?: string;
 }
 /**
  * One place models load into. The system and unified budgets are 80% of RAM, as localmodels computes them.
@@ -2397,6 +2404,7 @@ export interface LocalModelAvailabilityReason {
     | "DISK_INSUFFICIENT"
     | "PLATFORM_UNSUPPORTED"
     | "GPU_UNSUPPORTED"
+    | "GPU_ARCH_UNSUPPORTED"
     | "DRIVER_UPDATE_REQUIRED"
     | "RUNTIME_DEPENDENCY_MISSING"
     | "UNAVAILABLE";
@@ -2551,6 +2559,14 @@ export interface LocalModelAvailabilityReason {
    * With RUNTIME_DEPENDENCY_MISSING: glibc version detected on this Computer.
    */
   detected_glibc?: string;
+  /**
+   * With GPU_ARCH_UNSUPPORTED: highest NVIDIA CUDA compute capability detected on this Computer (for example 6.1 or 5.2). Sent only when runner.welcome service_features names local_models_gpu_arch.
+   */
+  detected_compute_capability?: string;
+  /**
+   * With GPU_ARCH_UNSUPPORTED: minimum NVIDIA CUDA compute capability required by the model's inference engine (for example 7.5 or 5.0). Sent only when runner.welcome service_features names local_models_gpu_arch.
+   */
+  required_compute_capability?: string;
 }
 /**
  * Present only while downloading.
