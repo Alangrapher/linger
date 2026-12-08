@@ -1320,6 +1320,8 @@
     "perSecond": "{size}/s",
     "tokensPerSecond": "{speed} tokens/s",
     "promptTokensPerSecond": "提示词 {speed} tokens/s",
+    "rowSpeed": "{speed} tok/s",
+    "rowEstimatedSpeed": "约 {speed} tok/s",
     "statusAvailable": "未下载",
     "statusDownloadOnly": "仅可下载",
     "statusDownloading": "下载中",

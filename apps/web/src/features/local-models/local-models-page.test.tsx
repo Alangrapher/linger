@@ -286,7 +286,7 @@ describe("LocalModelsPage", () => {
     await findModels();
 
     expect(statuses()).toEqual([
-      "Qwen3 Coder 30B: Loaded · GPU 0 · 21.4 GB",
+      "Qwen3 Coder 30B: Loaded · GPU 0 · 21.4 GB · 46 tok/s",
       "Gemma 3 27B: Standby",
       "GPT-OSS 20B: 12.1 GB",
       "Gemma 3 4B: 3.3 GB",
@@ -1316,7 +1316,9 @@ describe("LocalModelsPage", () => {
     );
     await findModels();
 
-    expect(statuses()[0]).toBe("Qwen3 Coder 30B: Loaded · GPU 0 · 21.4 GB");
+    expect(statuses()[0]).toBe(
+      "Qwen3 Coder 30B: Loaded · GPU 0 · 21.4 GB · 46 tok/s",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Qwen3 Coder 30B" }));
     expect(
       screen.getByRole("region", { name: "Qwen3 Coder 30B details" }),
@@ -1337,7 +1339,9 @@ describe("LocalModelsPage", () => {
       ).toBeVisible(),
     );
     await waitFor(() =>
-      expect(statuses()[0]).toBe("Qwen3 Coder 30B: Loaded · GPU 0 · 21.4 GB"),
+      expect(statuses()[0]).toBe(
+        "Qwen3 Coder 30B: Loaded · GPU 0 · 21.4 GB · 46 tok/s",
+      ),
     );
   });
 
@@ -4488,7 +4492,7 @@ describe("Featured Inkling 2 Mini spotlight", () => {
     // without duplicating controls or a second row below.
     expect(statuses()).toEqual([
       "Inkling 2 Mini: 16.5 GB",
-      "Qwen3 Coder 30B: Loaded · GPU 0 · 21.4 GB",
+      "Qwen3 Coder 30B: Loaded · GPU 0 · 21.4 GB · 46 tok/s",
       "Gemma 3 27B: Standby",
       "GPT-OSS 20B: 12.1 GB",
       "Gemma 3 4B: 3.3 GB",
@@ -8266,5 +8270,242 @@ describe("Featured Inkling 2 Mini spotlight", () => {
       ).findByText("Composio"),
     ).toBeVisible();
     expect(screen.getByText(/Address search:/)).toHaveTextContent("tab=keys");
+  });
+});
+
+describe("Collapsed row speed readout", () => {
+  it("shows measured speed on loaded rows, estimated speed on available/standby/loaded-fallback rows, and hides invalid or absent speeds", async () => {
+    const view = labView({
+      models: [
+        modelView(
+          localModel({
+            download_bytes: gb(18.6),
+            estimated_tokens_per_second: 51.4,
+            id: "loaded-measured:Q4_K_M",
+            memory_bytes: gb(21.4),
+            name: "Measured Loaded",
+            pool: "gpu:0",
+            state: "loaded",
+            tokens_per_second: 34.4,
+          }),
+        ),
+        modelView(
+          localModel({
+            download_bytes: gb(12.1),
+            estimated_tokens_per_second: 62.6,
+            id: "loaded-estimated:Q4_K_M",
+            memory_bytes: gb(14.3),
+            name: "Estimated Loaded",
+            pool: "gpu:1",
+            state: "loaded",
+          }),
+        ),
+        modelView(
+          localModel({
+            download_bytes: gb(16.5),
+            estimated_tokens_per_second: 50.6,
+            id: "standby-estimated:Q4_K_M",
+            memory_bytes: gb(19.2),
+            name: "Standby Model",
+            pool: "gpu:1",
+            state: "idle",
+            // Non-loaded rows ignore stale measured throughput in favor of estimated speed.
+            tokens_per_second: 88.1,
+          }),
+        ),
+        modelView(
+          localModel({
+            download_bytes: gb(8.2),
+            estimated_tokens_per_second: 74.6,
+            id: "available-estimated:Q4_K_M",
+            memory_bytes: gb(9.5),
+            name: "Available Fast",
+            pool: "gpu:1",
+            state: "absent",
+          }),
+        ),
+        modelView(
+          localModel({
+            download_bytes: gb(42.5),
+            estimated_tokens_per_second: 8.4,
+            fit: "system",
+            id: "available-slower:Q4_K_M",
+            memory_bytes: gb(46),
+            name: "Available Slower",
+            pool: "system",
+            state: "absent",
+          }),
+        ),
+        modelView(
+          localModel({
+            download: {
+              bytes_per_second: 50 * 1024 ** 2,
+              done_bytes: gb(3),
+              step: "download",
+              total_bytes: gb(10),
+            },
+            download_bytes: gb(10),
+            estimated_tokens_per_second: 64,
+            id: "downloading-model:Q4_K_M",
+            memory_bytes: gb(11),
+            name: "Downloading Model",
+            pool: "gpu:1",
+            state: "downloading",
+          }),
+        ),
+        modelView(
+          localModel({
+            download_bytes: gb(3.3),
+            estimated_tokens_per_second: 0,
+            id: "zero-speed:Q4_K_M",
+            memory_bytes: gb(4.1),
+            name: "Zero Speed",
+            pool: "gpu:1",
+            state: "absent",
+            tokens_per_second: 0,
+          }),
+        ),
+        modelView(
+          localModel({
+            download_bytes: gb(4.5),
+            estimated_tokens_per_second: Number.NaN,
+            id: "nan-speed:Q4_K_M",
+            memory_bytes: gb(5.1),
+            name: "NaN Speed",
+            pool: "gpu:1",
+            state: "absent",
+            tokens_per_second: Number.POSITIVE_INFINITY,
+          }),
+        ),
+      ],
+      pools: [gpuPool(0, 24), gpuPool(1, 24), memoryPool("system", 64)],
+    });
+
+    await renderPage(setup([view]));
+    await findModels();
+
+    expect(statusOf("Measured Loaded")).toBe(
+      "Loaded · GPU 0 · 21.4 GB · 34 tok/s",
+    );
+    expect(statusOf("Estimated Loaded")).toBe(
+      "Loaded · GPU 1 · 14.3 GB · ~63 tok/s",
+    );
+    expect(statusOf("Standby Model")).toBe("Standby · ~51 tok/s");
+    expect(statusOf("Available Fast")).toBe("8.2 GB · ~75 tok/s");
+    expect(statusOf("Available Slower")).toBe(
+      "42.5 GB · ~8 tok/s · runs slower",
+    );
+    expect(statusOf("Downloading Model")).toMatch(/^Downloading · 30%/u);
+    expect(statusOf("Downloading Model")).not.toContain("tok/s");
+    expect(statusOf("Zero Speed")).toBe("3.3 GB");
+    expect(statusOf("NaN Speed")).toBe("4.5 GB");
+
+    const measuredCard = card("Measured Loaded");
+    const availableFastCard = card("Available Fast");
+    const measuredToken = measuredCard.querySelector("[data-row-speed]");
+    expect(measuredToken).toHaveTextContent("34 tok/s");
+    expect(measuredToken).toHaveClass("whitespace-nowrap");
+    expect(
+      card("Zero Speed").querySelector("[data-row-speed]"),
+    ).not.toBeInTheDocument();
+    expect(
+      card("NaN Speed").querySelector("[data-row-speed]"),
+    ).not.toBeInTheDocument();
+
+    await reactAct(async () => {
+      await setLanguage("zh-CN");
+    });
+    expect(
+      availableFastCard.querySelector("[data-row-speed]"),
+    ).toHaveTextContent(
+      zhCN.localModels.rowEstimatedSpeed.replace("{speed}", "75"),
+    );
+    expect(measuredCard.querySelector("[data-row-speed]")).toHaveTextContent(
+      zhCN.localModels.rowSpeed.replace("{speed}", "34"),
+    );
+  });
+
+  it("updates collapsed row speed cleanly when switching variants", async () => {
+    const view = labView({
+      models: [
+        modelView(
+          localModel({
+            best_for_host: true,
+            display_name: "Qwen3 Coder",
+            download_bytes: gb(10.6),
+            engine: "polystrata",
+            engine_display_name: "PolyStrata",
+            estimated_tokens_per_second: 95.6,
+            group_id: "qwen3-coder",
+            id: "qwen3-coder:IQ3_S",
+            memory_bytes: gb(11.2),
+            name: "Qwen3 Coder (IQ3_S)",
+            pool: "gpu:0",
+            quant: "IQ3_S",
+            recommended: true,
+            state: "absent",
+            suitability_rank: 1,
+          }),
+        ),
+        modelView(
+          localModel({
+            display_name: "Qwen3 Coder",
+            download_bytes: gb(16.4),
+            engine: "llama.cpp",
+            engine_display_name: "llama.cpp",
+            estimated_tokens_per_second: 51.2,
+            group_id: "qwen3-coder",
+            id: "qwen3-coder:Q4_K_M",
+            memory_bytes: gb(18.1),
+            name: "Qwen3 Coder (Q4_K_M)",
+            pool: "gpu:0",
+            quant: "Q4_K_M",
+            state: "absent",
+            suitability_rank: 2,
+          }),
+        ),
+        modelView(
+          localModel({
+            display_name: "Qwen3 Coder",
+            download_bytes: gb(22.0),
+            engine: "llama.cpp",
+            engine_display_name: "llama.cpp",
+            group_id: "qwen3-coder",
+            id: "qwen3-coder:Q8_0",
+            memory_bytes: gb(23.2),
+            name: "Qwen3 Coder (Q8_0)",
+            pool: "gpu:0",
+            quant: "Q8_0",
+            state: "absent",
+            suitability_rank: 3,
+          }),
+        ),
+      ],
+      pools: [gpuPool(0, 24)],
+    });
+
+    await renderPage(setup([view]));
+    await findModels();
+
+    const row = card("Qwen3 Coder");
+    expect(statusOf("Qwen3 Coder")).toBe("10.6 GB · ~96 tok/s");
+    expect(row.querySelector("[data-row-speed]")).toHaveTextContent(
+      "~96 tok/s",
+    );
+
+    const picker = within(row).getByRole("combobox", {
+      name: "Choose version for Qwen3 Coder",
+    });
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: /Q4_K_M/u }));
+    expect(statusOf("Qwen3 Coder")).toBe("16.4 GB · ~51 tok/s");
+    expect(row.querySelector("[data-row-speed]")).toHaveTextContent(
+      "~51 tok/s",
+    );
+
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: /Q8_0/u }));
+    expect(statusOf("Qwen3 Coder")).toBe("22 GB");
+    expect(row.querySelector("[data-row-speed]")).not.toBeInTheDocument();
   });
 });

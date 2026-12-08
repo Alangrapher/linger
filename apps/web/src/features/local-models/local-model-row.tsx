@@ -162,25 +162,37 @@ function OpenChatLink({
 }
 
 function RowStatusLine({
-  availableSummary,
+  availableExtra,
+  availableSize,
   detail,
   downloadOnlyLabel,
   pressureWarning,
   slower,
+  speed,
   status,
   tag,
   warningDetail = false,
 }: {
-  availableSummary: string;
+  availableExtra: string | null;
+  availableSize: string;
   detail: string | null;
   downloadOnlyLabel?: string;
   pressureWarning?: { detail: string; label: string };
   slower: boolean;
+  speed?: string;
   status: ModelStatus;
   tag: { dot?: string; label: Message<string>; working?: boolean };
   warningDetail?: boolean;
 }) {
   const t = useT();
+  const speedSegment = speed ? (
+    <>
+      {" · "}
+      <span className="whitespace-nowrap" data-row-speed="">
+        {speed}
+      </span>
+    </>
+  ) : null;
   return (
     <span
       className="mt-0.5 flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground"
@@ -198,64 +210,110 @@ function RowStatusLine({
           tag.working && "town-shimmer-text",
         )}
       >
-        <span
-          className={
-            status === "loaded"
-              ? "font-medium text-app-success"
-              : status === "failed"
-                ? "text-app-danger"
-                : status === "download_only"
-                  ? "font-medium text-app-warning"
-                  : tag.dot
-                    ? "text-foreground"
-                    : undefined
-          }
-        >
-          {status === "available"
-            ? availableSummary
-            : status === "download_only" && downloadOnlyLabel
-              ? downloadOnlyLabel
-              : t(tag.label)}
-        </span>
-        {slower ? (
+        {status === "available" ? (
           <>
-            {" · "}
-            <span className="text-app-warning">{t(m.runsSlower)}</span>
+            <span>{availableSize}</span>
+            {speedSegment}
+            {availableExtra ? ` · ${availableExtra}` : null}
+            {slower ? (
+              <>
+                {" · "}
+                <span className="text-app-warning">{t(m.runsSlower)}</span>
+              </>
+            ) : null}
           </>
-        ) : detail && status !== "available" ? (
-          warningDetail ? (
-            <>
-              {" · "}
-              <span className="text-app-warning">{detail}</span>
-            </>
-          ) : (
-            ` · ${detail}`
-          )
-        ) : null}
-        {pressureWarning ? (
+        ) : (
           <>
-            {" · "}
             <span
-              className="font-medium text-app-warning"
-              data-pressure-warning=""
-              title={pressureWarning.detail}
+              className={
+                status === "loaded"
+                  ? "font-medium text-app-success"
+                  : status === "failed"
+                    ? "text-app-danger"
+                    : status === "download_only"
+                      ? "font-medium text-app-warning"
+                      : tag.dot
+                        ? "text-foreground"
+                        : undefined
+              }
             >
-              {pressureWarning.label}
+              {status === "download_only" && downloadOnlyLabel
+                ? downloadOnlyLabel
+                : t(tag.label)}
             </span>
+            {detail ? (
+              warningDetail ? (
+                <>
+                  {" · "}
+                  <span className="text-app-warning">{detail}</span>
+                </>
+              ) : (
+                ` · ${detail}`
+              )
+            ) : null}
+            {speedSegment}
+            {pressureWarning ? (
+              <>
+                {" · "}
+                <span
+                  className="font-medium text-app-warning"
+                  data-pressure-warning=""
+                  title={pressureWarning.detail}
+                >
+                  {pressureWarning.label}
+                </span>
+              </>
+            ) : null}
           </>
-        ) : null}
+        )}
       </span>
     </span>
   );
 }
 
-function availableDetailCopy(model: LocalModel, t: Translate): string {
-  const parts = [formatGigabytes(model.download_bytes, t)];
+function availableExtraDetailCopy(
+  model: LocalModel,
+  t: Translate,
+): string | null {
+  const parts: string[] = [];
   const savings = baselineSavingsCopy(model, t);
   if (savings) parts.push(savings);
   const offload = offloadModeCopy(model, t);
   if (offload) parts.push(offload);
-  return parts.join(" · ");
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function positiveRoundedSpeed(value: number | undefined): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  const rounded = Math.round(value);
+  return rounded > 0 ? rounded : undefined;
+}
+
+function rowSpeedCopy(
+  model: LocalModel,
+  status: ModelStatus,
+  t: Translate,
+): string | undefined {
+  if (status === "loaded") {
+    const measured = positiveRoundedSpeed(model.tokens_per_second);
+    if (measured !== undefined) {
+      return t(m.rowSpeed, { speed: measured });
+    }
+  }
+  if (
+    status === "loaded" ||
+    status === "idle" ||
+    status === "available" ||
+    status === "loading"
+  ) {
+    const estimated = positiveRoundedSpeed(model.estimated_tokens_per_second);
+    if (estimated !== undefined) {
+      return t(m.rowEstimatedSpeed, { speed: estimated });
+    }
+  }
+  return undefined;
 }
 
 function loadedMemoryCopy(model: LocalModel, t: Translate): string {
@@ -632,7 +690,9 @@ export function ModelRow({
           ? { ...statusTags.idle, dot: "bg-app-warning" }
           : statusTags[status];
   const progress = downloadPercent(model);
-  const availableSummary = availableDetailCopy(model, t);
+  const availableSize = formatGigabytes(model.download_bytes, t);
+  const availableExtra = availableExtraDetailCopy(model, t);
+  const speed = ending ? undefined : rowSpeedCopy(model, status, t);
   const downloadOnlyLabel =
     status === "download_only"
       ? memoryLoadShortfallShortCopy(model, t)
@@ -767,7 +827,7 @@ export function ModelRow({
     model.error?.can_force === true &&
     Boolean(handlers.onForceLoad);
   const detail = {
-    available: availableSummary,
+    available: null,
     download_only: [
       formatGigabytes(model.download_bytes, t),
       t(m.downloadsToStandby),
@@ -954,11 +1014,13 @@ export function ModelRow({
               ) : null}
             </span>
             <RowStatusLine
-              availableSummary={availableSummary}
+              availableExtra={availableExtra}
+              availableSize={availableSize}
               detail={ending ? null : detail}
               downloadOnlyLabel={downloadOnlyLabel}
               pressureWarning={pressureWarning}
               slower={slower}
+              speed={speed}
               status={status}
               tag={tag}
               warningDetail={standbyNoRoom}
