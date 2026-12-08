@@ -905,4 +905,161 @@ describe("active.json verification, precedence, and lifecycle reconciliation", (
     expect(verifiedAlt?.target).toBe(altTarget);
     expect(verifiedAlt?.kitDir).toBe(altKitDir);
   });
+
+  it("verifies npm-package-v2 active.json against shared python runtime and rejects tampered runtime", async () => {
+    const home = await makeTempHome("linger-active-v2-");
+    const toolsRoot = localmodelsToolsRoot(home);
+    const signer = deriveTestSigner("test-ts-v2", "66".repeat(32));
+    const target = currentKitTarget();
+    const commit = "e".repeat(40);
+    const kitSha = "7".repeat(64);
+    const runtimeSha = "8".repeat(64);
+    const runtimePkg = `@simplexai/localmodels-python-${target}`;
+    const runtimeVersion = "3.12.16-r20260325.1a2b3c4d";
+    const runtimeBytes = 12000000;
+    const pythonRel =
+      process.platform === "win32" ? "python/python.exe" : "python/bin/python3";
+
+    const runtimeDir = path.join(toolsRoot, "python", runtimeSha);
+    const pythonPath = path.join(runtimeDir, ...pythonRel.split("/"));
+    await mkdir(path.dirname(pythonPath), { recursive: true });
+    const pythonBody = "#!/bin/sh\necho v2-python\n";
+    await writeFile(pythonPath, pythonBody, { mode: 0o700 });
+    const runtimeJsonRaw = JSON.stringify({
+      schemaVersion: 1,
+      kind: "python-runtime",
+      platform: process.platform,
+      arch: process.arch,
+      pythonVersion: "3.12.16",
+      pythonRelease: "20260325",
+      sourceSha256: "9".repeat(64),
+      python: pythonRel,
+      assets: { [pythonRel]: sha256Hex(pythonBody) },
+    });
+    const runtimeManifestSha = sha256Hex(runtimeJsonRaw);
+    await writeFile(path.join(runtimeDir, "runtime.json"), runtimeJsonRaw, {
+      mode: 0o600,
+    });
+
+    const kitDir = path.join(toolsRoot, kitSha);
+    const initBody = "# localmodels v2\n";
+    await mkdir(path.join(kitDir, "modules", "localmodels"), {
+      recursive: true,
+    });
+    await writeFile(
+      path.join(kitDir, "modules", "localmodels", "__init__.py"),
+      initBody,
+    );
+    const toolJsonRaw = JSON.stringify({
+      schemaVersion: 2,
+      archiveLayout: "npm-package-v2",
+      platform: process.platform,
+      arch: process.arch,
+      sourceCommit: commit,
+      python: pythonRel,
+      moduleDir: "modules",
+      pythonRuntime: {
+        package: runtimePkg,
+        version: runtimeVersion,
+        sha256: runtimeSha,
+        bytes: runtimeBytes,
+        manifestSha256: runtimeManifestSha,
+        python: pythonRel,
+      },
+      assets: {
+        "modules/localmodels/__init__.py": sha256Hex(initBody),
+      },
+    });
+    const kitManifestSha = sha256Hex(toolJsonRaw);
+    await writeFile(path.join(kitDir, "tool.json"), toolJsonRaw, {
+      mode: 0o600,
+    });
+
+    const manifestDoc = {
+      schema: 2,
+      keyId: signer.keyId,
+      channel: "stable",
+      sequence: 201,
+      publishedAt: "2026-12-08T00:00:00Z",
+      version: "0.2.0",
+      npmVersion: "0.2.0",
+      sourceCommit: commit,
+      compatibility: {
+        cliContract: "4.0",
+        archiveLayout: "npm-package-v2",
+        minLingerVersion: "0.2.3",
+        maxLingerVersion: null,
+        minDaemonVersion: "0.77.0",
+        kitPythonMinor: "3.12",
+        maxCatalogModels: 256,
+        diskSchemas: {
+          runtimeIndex: "localmodels.runtime-index/v1",
+          libraryStatus: "localmodels.library-status/v1",
+          libraryJob: "localmodels.library-job/v1",
+          speechStatus: "localmodels.speech-status/v1",
+          ttsStatus: "localmodels.tts-status/v1",
+        },
+        httpContracts: { speechSidecar: 1, ttsSidecar: 1 },
+      },
+      rollout: { percent: 100, salt: "0.2.0" },
+      runtimeVersions: { claude: "2.1.290", codex: "0.170.0", pi: "1.3.0" },
+      runtimeBaselines: { claude: "2.1.282", codex: "0.166.0", pi: "1.2.0" },
+      kits: {
+        [target]: {
+          url: `https://downloads.example.com/kits/0.2.0/${target}.tgz`,
+          sha256: kitSha,
+          bytes: 1900000,
+          sourceCommit: commit,
+          manifestSha256: kitManifestSha,
+          pythonRuntime: {
+            package: runtimePkg,
+            version: runtimeVersion,
+            url: `https://downloads.example.com/cli/localmodels/python/${runtimeVersion}/${target}.tgz`,
+            sha256: runtimeSha,
+            bytes: runtimeBytes,
+            manifestSha256: runtimeManifestSha,
+            python: pythonRel,
+          },
+        },
+      },
+    };
+    const manifestRaw = `${JSON.stringify(manifestDoc, null, 2)}\n`;
+    await writeActiveKitRecord(toolsRoot, {
+      schema: ACTIVE_KIT_RECORD_SCHEMA,
+      manifestRaw,
+      signature: signer.sign(manifestRaw),
+      target,
+      kitDir,
+      updatedAt: "2026-12-08T01:02:03Z",
+    });
+
+    const verified = await readVerifiedActiveKit(toolsRoot, {
+      lingerVersion: "0.2.3",
+      daemonVersion: "0.77.0",
+      publicKeys: signer.publicKeys,
+    });
+    expect(verified?.python).toBe(pythonPath);
+    expect(verified?.moduleDir).toBe(path.join(kitDir, "modules"));
+    expect(verified?.toolSource.pythonRuntime?.sha256).toBe(runtimeSha);
+
+    const resolved = await resolveEffectiveToolSource(home, undefined, {
+      lingerVersion: "0.2.3",
+      daemonVersion: "0.77.0",
+      publicKeys: signer.publicKeys,
+    });
+    expect(resolved.origin).toBe("active");
+    expect(resolved.source?.pythonRuntime?.manifestSha256).toBe(
+      runtimeManifestSha,
+    );
+
+    // Tampering runtime.json must fail closed.
+    await writeFile(path.join(runtimeDir, "runtime.json"), '{"tampered":true}');
+    await expect(
+      readVerifiedActiveKit(toolsRoot, {
+        lingerVersion: "0.2.3",
+        daemonVersion: "0.77.0",
+        publicKeys: signer.publicKeys,
+      }),
+    ).rejects.toThrow(/runtime\.json sha256 mismatch/i);
+  });
 });

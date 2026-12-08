@@ -65,10 +65,13 @@
     stateless `localmodels`, `model-source`, and `setup-*` CLI paths), the
     Daemon verifies any `<toolsRoot>/active.json` record
     (`linger.localmodels-active/v1`) fail-closed against the pinned Ed25519
-    `keyId` registry, Schema v2 compatibility gates (`cliContract` major `3`,
-    `archiveLayout`, `LINGER_APP_VERSION` vs `min/maxLingerVersion`,
+    `keyId` registry, Schema v2 compatibility gates (`cliContract` major `3` or
+    `4`, `archiveLayout` `npm-package-v1` or dual-layer `npm-package-v2` with
+    content-addressed shared Python runtime under `<toolsRoot>/python/<sha256>`,
+    `LINGER_APP_VERSION` vs `min/maxLingerVersion`,
     `minDaemonVersion`, `maxCatalogModels`, required disk/HTTP contracts,
     managed runtime baselines), and non-symlink `<toolsRoot>/<sha256>/tool.json`
+    (plus `<toolsRoot>/python/<runtimeSha256>/runtime.json` for v2)
     integrity, activating it when newer than the bundled baseline and retiring
     stale or incompatible records on startup while leaving
     `LINGER_LOCALMODELS_DEV_*` untouched. `Library`, `ModelSource`,
@@ -77,9 +80,12 @@
     cached Speech/TTS support probes and TTS voice lists without restarting the
     Daemon. `KitUpdater` performs silent background metadata-only checks (90 s
     initial delay plus bounded jitter, 6 h interval; disabled under
-    `LINGER_LOCALMODELS_DEV_*`) against signed channel feeds with region-ordered
+    `LINGER_LOCALMODELS_DEV_*`) against signed channel feeds (probing
+    `channels/v4/<ch>/` before falling back to root `channels/<ch>/`) with region-ordered
     npm dist-tag fallback, never auto-downloading or auto-applying without an
-    explicit trigger. On apply, it downloads via region-ordered mirrors over
+    explicit trigger. On apply, it reuses any already-verified shared Python
+    runtime for `npm-package-v2` kits (downloading only the thin kit on cache
+    hit) or downloads via region-ordered mirrors over
     `netguard`-hardened HTTPS with exact SHA-256 verification, unpacks safely
     with POSIX `0700`/`0600` permissions (Windows owner-only private ACLs) and
     PEP 552 `.pyc` source mtime preservation, runs isolated pre-activation smoke

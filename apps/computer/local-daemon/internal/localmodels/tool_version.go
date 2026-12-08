@@ -113,7 +113,8 @@ func (t *Tool) ClearVersionCache() {
 }
 
 // normalizeToolVersion accepts PEP 440 versions as-is and converts npm kit
-// prerelease strings such as "0.1.0-dev.103" into "0.1.0.dev103".
+// prerelease strings such as "0.1.0-dev.103" or "0.2.0-rc.1" into their PEP 440
+// forms ("0.1.0.dev103", "0.2.0rc1").
 func normalizeToolVersion(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -122,10 +123,17 @@ func normalizeToolVersion(raw string) string {
 	if _, ok := parsePEP440Version(trimmed); ok {
 		return trimmed
 	}
-	if strings.Contains(trimmed, "-dev.") {
-		candidate := strings.Replace(trimmed, "-dev.", ".dev", 1)
-		if _, ok := parsePEP440Version(candidate); ok {
-			return candidate
+	for _, repl := range [][2]string{
+		{"-dev.", ".dev"},
+		{"-rc.", "rc"},
+		{"-a.", "a"},
+		{"-b.", "b"},
+	} {
+		if strings.Contains(trimmed, repl[0]) {
+			candidate := strings.Replace(trimmed, repl[0], repl[1], 1)
+			if _, ok := parsePEP440Version(candidate); ok {
+				return candidate
+			}
 		}
 	}
 	return trimmed

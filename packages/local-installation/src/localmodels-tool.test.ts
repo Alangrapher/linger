@@ -35,10 +35,13 @@ import { requestUrlText } from "@linger/service-kit";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   BUNDLED_LOCALMODELS_KIT_FILENAME,
+  BUNDLED_LOCALMODELS_RUNTIME_FILENAME,
+  bundledRuntimeArchivePath,
   bundledToolArchivePath,
   clearResumeLocalModels,
   configuredDevTool,
   ensureLocalmodelsTool,
+  installedPinnedTool,
   localmodelsLegacyToolsMarkerFile,
   localmodelsResumeModelsFile,
   localmodelsStateDirectory,
@@ -51,6 +54,8 @@ import {
   validateToolSource,
   withLocalmodelsToolCache,
   writeResumeLocalModels,
+  type LocalmodelsPythonRuntimeSource,
+  type LocalmodelsToolSource,
 } from "./localmodels-tool.js";
 const roots: string[] = [];
 async function reopenDirectories(directory: string): Promise<void> {
@@ -3583,4 +3588,278 @@ test("logs command attribution under stage runtime when runLocalmodels throws a 
       /^localmodels harness apply failed after \d+\.\ds \(tool checked in \d+\.\ds\): Command produced no output for 240 s\n$/,
     ),
   });
+});
+
+async function packNpmArchive(
+  tempRoot: string,
+  name: string,
+  files: Record<string, { body: string | Buffer; mode?: number }>,
+): Promise<Buffer> {
+  const stage = path.join(tempRoot, `stage-${name}`);
+  const pkgDir = path.join(stage, "package");
+  await mkdir(pkgDir, { recursive: true });
+  for (const [rel, spec] of Object.entries(files)) {
+    const dest = path.join(pkgDir, ...rel.split("/"));
+    await mkdir(path.dirname(dest), { recursive: true });
+    await writeFile(dest, spec.body, { mode: spec.mode ?? 0o644 });
+  }
+  const archive = path.join(tempRoot, `${name}.tgz`);
+  execFileSync(tarCommand(), ["-czf", archive, "-C", stage, "package"], {
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  });
+  return readFile(archive);
+}
+
+async function buildV2RuntimeAndKitArchives(
+  tempRoot: string,
+  opts: {
+    version: string;
+    sourceCommit: string;
+    runtime?: {
+      archiveBytes: Buffer;
+      source: LocalmodelsPythonRuntimeSource;
+    };
+  },
+): Promise<{
+  runtimeBytes: Buffer;
+  runtimeSource: LocalmodelsPythonRuntimeSource;
+  kitBytes: Buffer;
+  toolSource: LocalmodelsToolSource;
+}> {
+  let runtimeBytes: Buffer;
+  let runtimeSource: LocalmodelsPythonRuntimeSource;
+  if (opts.runtime) {
+    runtimeBytes = opts.runtime.archiveBytes;
+    runtimeSource = opts.runtime.source;
+  } else {
+    const pythonRel =
+      process.platform === "win32" ? "python/python.exe" : "python/bin/python3";
+    const pyBody = "#!/bin/sh\necho shared-python\n";
+    const runtimePkg = `@simplexai/localmodels-python-${process.platform}-${process.arch}`;
+    const runtimeVersion = "3.12.16-r20260325.1a2b3c4d";
+    const runtimeJson = JSON.stringify({
+      schemaVersion: 1,
+      kind: "python-runtime",
+      platform: process.platform,
+      arch: process.arch,
+      pythonVersion: "3.12.16",
+      pythonRelease: "20260325",
+      sourceSha256: "9".repeat(64),
+      python: pythonRel,
+      assets: { [pythonRel]: hash(pyBody) },
+    });
+    runtimeBytes = await packNpmArchive(tempRoot, "runtime", {
+      "runtime.json": { body: runtimeJson, mode: 0o600 },
+      [pythonRel]: { body: pyBody, mode: 0o755 },
+    });
+    const rtSha = hash(runtimeBytes);
+    runtimeSource = {
+      package: runtimePkg,
+      version: runtimeVersion,
+      url: `https://example.com/runtimes/${rtSha}.tgz`,
+      sha256: rtSha,
+      bytes: runtimeBytes.length,
+      manifestSha256: hash(runtimeJson),
+      python: pythonRel,
+    };
+  }
+  const initBody = `# thin kit ${opts.version}\n`;
+  const toolJson = JSON.stringify({
+    schemaVersion: 2,
+    archiveLayout: "npm-package-v2",
+    platform: process.platform,
+    arch: process.arch,
+    sourceCommit: opts.sourceCommit,
+    python: runtimeSource.python,
+    moduleDir: "modules",
+    pythonRuntime: {
+      package: runtimeSource.package,
+      version: runtimeSource.version,
+      sha256: runtimeSource.sha256,
+      bytes: runtimeSource.bytes,
+      manifestSha256: runtimeSource.manifestSha256,
+      python: runtimeSource.python,
+    },
+    assets: { "modules/localmodels/__init__.py": hash(initBody) },
+  });
+  const kitBytes = await packNpmArchive(
+    tempRoot,
+    `kit-${opts.version.replace(/[^a-z0-9]/gi, "_")}`,
+    {
+      "tool.json": { body: toolJson, mode: 0o600 },
+      "modules/localmodels/__init__.py": { body: initBody },
+    },
+  );
+  const kitSha = hash(kitBytes);
+  return {
+    runtimeBytes,
+    runtimeSource,
+    kitBytes,
+    toolSource: {
+      version: opts.version,
+      url: `https://example.com/kits/${opts.version}.tgz`,
+      sha256: kitSha,
+      bytes: kitBytes.length,
+      sourceCommit: opts.sourceCommit,
+      manifestSha256: hash(toolJson),
+      pythonRuntime: runtimeSource,
+    },
+  };
+}
+
+test("npm-package-v2 downloads shared Python runtime once and reuses it across thin-kit upgrades", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "linger-v2-reuse-"));
+  roots.push(home);
+  await mkdir(path.dirname(regionFile(home)), { recursive: true });
+  await writeFile(
+    regionFile(home),
+    JSON.stringify({
+      schema: REGION_SCHEMA,
+      region: "global",
+      resolved_at: new Date().toISOString(),
+      method: "probe",
+    }),
+  );
+
+  const stage = await mkdtemp(path.join(os.tmpdir(), "linger-v2-stage-"));
+  roots.push(stage);
+  const v1Build = await buildV2RuntimeAndKitArchives(stage, {
+    version: "0.2.0rc1",
+    sourceCommit: "a".repeat(40),
+  });
+  const v2Build = await buildV2RuntimeAndKitArchives(stage, {
+    version: "0.2.0",
+    sourceCommit: "b".repeat(40),
+    runtime: {
+      archiveBytes: v1Build.runtimeBytes,
+      source: v1Build.runtimeSource,
+    },
+  });
+
+  const fetchedUrls: string[] = [];
+  const fetcher = vi.fn(async (input: string | URL | Request) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    fetchedUrls.push(url);
+    if (url === v1Build.runtimeSource.url)
+      return new Response(new Uint8Array(v1Build.runtimeBytes));
+    if (url === v1Build.toolSource.url)
+      return new Response(new Uint8Array(v1Build.kitBytes));
+    if (url === v2Build.toolSource.url)
+      return new Response(new Uint8Array(v2Build.kitBytes));
+    return new Response("not found", { status: 404 });
+  });
+
+  const first = await ensureLocalmodelsTool(
+    home,
+    {},
+    { source: v1Build.toolSource, origin: "active", fetcher },
+  );
+  const expectedRuntimeDir = path.join(
+    home,
+    "tools",
+    "localmodels",
+    "python",
+    v1Build.runtimeSource.sha256,
+  );
+  expect(first.python.startsWith(expectedRuntimeDir)).toBe(true);
+  expect(first.moduleDir).toBe(
+    path.join(
+      home,
+      "tools",
+      "localmodels",
+      v1Build.toolSource.sha256,
+      "modules",
+    ),
+  );
+  expect(fetchedUrls).toEqual([
+    v1Build.runtimeSource.url,
+    v1Build.toolSource.url,
+  ]);
+
+  // Second thin-kit version shares the exact runtime: only the thin kit downloads.
+  fetchedUrls.length = 0;
+  const second = await ensureLocalmodelsTool(
+    home,
+    {},
+    { source: v2Build.toolSource, origin: "active", fetcher },
+  );
+  expect(second.python).toBe(first.python);
+  expect(second.moduleDir).toBe(
+    path.join(
+      home,
+      "tools",
+      "localmodels",
+      v2Build.toolSource.sha256,
+      "modules",
+    ),
+  );
+  expect(fetchedUrls).toEqual([v2Build.toolSource.url]);
+
+  // installedPinnedTool verifies the v2 thin kit + shared runtime offline.
+  const pinned = await installedPinnedTool(home, v2Build.toolSource);
+  expect(pinned).toEqual(second);
+
+  // Tampering the shared runtime causes installedPinnedTool to fail closed.
+  if (process.platform !== "win32") await chmod(expectedRuntimeDir, 0o700);
+  const runtimeJsonPath = path.join(expectedRuntimeDir, "runtime.json");
+  if (process.platform !== "win32") await chmod(runtimeJsonPath, 0o600);
+  await writeFile(runtimeJsonPath, '{"tampered":true}');
+  await expect(installedPinnedTool(home, v2Build.toolSource)).rejects.toThrow(
+    /could not be verified/i,
+  );
+});
+
+test("npm-package-v2 installs offline from bundled kit and runtime archives with zero network fetches", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "linger-v2-bundled-"));
+  roots.push(home);
+  await mkdir(path.dirname(regionFile(home)), { recursive: true });
+  await writeFile(
+    regionFile(home),
+    JSON.stringify({
+      schema: REGION_SCHEMA,
+      region: "global",
+      resolved_at: new Date().toISOString(),
+      method: "probe",
+    }),
+  );
+
+  const stage = await mkdtemp(path.join(os.tmpdir(), "linger-v2-bstage-"));
+  roots.push(stage);
+  const build = await buildV2RuntimeAndKitArchives(stage, {
+    version: "0.2.0",
+    sourceCommit: "c".repeat(40),
+  });
+  const distDir = path.join(stage, "installer");
+  await mkdir(distDir, { recursive: true });
+  const bundledKit = path.join(distDir, BUNDLED_LOCALMODELS_KIT_FILENAME);
+  const bundledRt = path.join(distDir, BUNDLED_LOCALMODELS_RUNTIME_FILENAME);
+  await writeFile(bundledKit, build.kitBytes);
+  await writeFile(bundledRt, build.runtimeBytes);
+  expect(bundledRuntimeArchivePath(bundledKit)).toBe(bundledRt);
+
+  const fetcher = vi.fn(
+    async () => new Response("unexpected", { status: 500 }),
+  );
+  const tool = await ensureLocalmodelsTool(
+    home,
+    {},
+    {
+      source: build.toolSource,
+      origin: "bundled",
+      bundledArchivePath: bundledKit,
+      fetcher,
+    },
+  );
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(tool.moduleDir).toBe(
+    path.join(home, "tools", "localmodels", build.toolSource.sha256, "modules"),
+  );
+  expect(tool.python).toContain(
+    path.join("tools", "localmodels", "python", build.runtimeSource.sha256),
+  );
 });

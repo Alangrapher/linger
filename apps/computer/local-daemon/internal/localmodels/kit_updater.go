@@ -865,6 +865,12 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 		u.mu.Lock()
 		u.candidate = bestCandidate
 		u.mu.Unlock()
+		downloadBytes := bestCandidate.kit.Bytes
+		if bestCandidate.kit.PythonRuntime != nil {
+			if _, rtErr := verifyExistingRuntimeDir(u.toolsRoot, bestCandidate.target, *bestCandidate.kit.PythonRuntime); rtErr != nil {
+				downloadBytes += bestCandidate.kit.PythonRuntime.Bytes
+			}
+		}
 		snap := u.updateStatus(func(s *KitUpdateStatus) {
 			s.State = KitUpdateStateAvailable
 			s.Channel = bestCandidate.manifest.Channel
@@ -873,7 +879,7 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 			s.AvailableVersion = bestCandidate.manifest.Version
 			s.AvailableEngines = engines
 			s.ReleaseNotes = notes
-			s.DownloadBytes = bestCandidate.kit.Bytes
+			s.DownloadBytes = downloadBytes
 			s.DownloadedBytes = 0
 			s.SpeedBps = 0
 			s.CheckedAt = checkedAtStr
@@ -1086,28 +1092,57 @@ func (u *KitUpdater) stageAndVerifyCandidate(
 	if err := privatefs.EnsureDir(stagingRoot); err != nil {
 		return unpackedKitResult{}, &kitUpdaterError{code: "staging_failed", message: err.Error(), err: err}
 	}
-	partPath := filepath.Join(stagingRoot, cand.kit.SHA256+".tgz.part")
-	defer func() { _ = os.Remove(partPath) }()
+
+	var runtimeNeedsDownload bool
+	var totalBytes = cand.kit.Bytes
+	if cand.kit.PythonRuntime != nil {
+		if _, rtErr := verifyExistingRuntimeDir(u.toolsRoot, cand.target, *cand.kit.PythonRuntime); rtErr != nil {
+			runtimeNeedsDownload = true
+			totalBytes += cand.kit.PythonRuntime.Bytes
+		}
+	}
 
 	u.updateStatus(func(s *KitUpdateStatus) {
 		s.State = KitUpdateStateDownloading
 		s.CurrentVersion = curVer
 		s.CurrentOrigin = curOrig
 		s.AvailableVersion = cand.manifest.Version
-		s.DownloadBytes = cand.kit.Bytes
+		s.DownloadBytes = totalBytes
 		s.DownloadedBytes = 0
 		s.SpeedBps = 0
 		s.ErrorCode = ""
 		s.ErrorMessage = ""
 	})
 
-	if err := u.downloadKitArchive(ctx, cand.kit, partPath); err != nil {
+	var downloadedOffset int64
+	if runtimeNeedsDownload && cand.kit.PythonRuntime != nil {
+		rt := *cand.kit.PythonRuntime
+		rtPartPath := filepath.Join(stagingRoot, rt.SHA256+".runtime.tgz.part")
+		defer func() { _ = os.Remove(rtPartPath) }()
+
+		rtURLs := make([]string, 0, 1+len(rt.Mirrors))
+		rtURLs = append(rtURLs, rt.URL)
+		rtURLs = append(rtURLs, rt.Mirrors...)
+		if err := u.downloadVerifiedArchive(ctx, rtURLs, rt.Bytes, rt.SHA256, rtPartPath, 0, totalBytes); err != nil {
+			return unpackedKitResult{}, err
+		}
+		if _, err := unpackAndVerifyRuntimeArchive(rtPartPath, u.toolsRoot, cand.target, rt); err != nil {
+			return unpackedKitResult{}, &kitUpdaterError{code: "unpack_verify_failed", message: err.Error(), err: err}
+		}
+		downloadedOffset = rt.Bytes
+	}
+
+	partPath := filepath.Join(stagingRoot, cand.kit.SHA256+".tgz.part")
+	defer func() { _ = os.Remove(partPath) }()
+
+	if err := u.downloadKitArchive(ctx, cand.kit, partPath, downloadedOffset, totalBytes); err != nil {
 		return unpackedKitResult{}, err
 	}
 
 	u.updateStatus(func(s *KitUpdateStatus) {
 		s.State = KitUpdateStateVerifying
-		s.DownloadedBytes = cand.kit.Bytes
+		s.DownloadBytes = totalBytes
+		s.DownloadedBytes = totalBytes
 		s.SpeedBps = 0
 	})
 
@@ -1775,17 +1810,29 @@ func (u *KitUpdater) fetchChannelManifest(ctx context.Context, feedBaseURL, chan
 	if directManifest {
 		manifestURL = feedBaseURL
 		sigURL = feedBaseURL + ".sig"
-	} else {
-		trimmed := strings.TrimRight(feedBaseURL, "/")
-		manifestURL = fmt.Sprintf("%s/channels/%s/manifest.json", trimmed, channel)
-		sigURL = manifestURL + ".sig"
+		rawManifest, sig, primaryErr := u.fetchManifestPair(ctx, manifestURL, sigURL)
+		if primaryErr == nil {
+			return rawManifest, sig, false, nil
+		}
+		return nil, "", false, primaryErr
 	}
 
-	rawManifest, sig, primaryErr := u.fetchManifestPair(ctx, manifestURL, sigURL)
-	if primaryErr == nil {
-		return rawManifest, sig, !directManifest, nil
+	trimmed := strings.TrimRight(feedBaseURL, "/")
+	// Prefer contract-major split-track feed (channels/v4/<ch>) when published,
+	// falling back transparently to the root feed (channels/<ch>).
+	primaryCandidates := []string{
+		fmt.Sprintf("%s/channels/v%d/%s/manifest.json", trimmed, SupportedKitCLIContractMajorV4, channel),
+		fmt.Sprintf("%s/channels/%s/manifest.json", trimmed, channel),
 	}
-	if directManifest || u.disableNpmFallback {
+	var primaryErr error
+	for _, candidateURL := range primaryCandidates {
+		rawManifest, sig, err := u.fetchManifestPair(ctx, candidateURL, candidateURL+".sig")
+		if err == nil {
+			return rawManifest, sig, true, nil
+		}
+		primaryErr = err
+	}
+	if u.disableNpmFallback {
 		return nil, "", false, primaryErr
 	}
 
@@ -2006,10 +2053,22 @@ func (u *KitUpdater) fetchManifestFromNpmMetaTarball(ctx context.Context, tarbal
 	return manifestBytes, strings.TrimSpace(string(sigBytes)), nil
 }
 
-func (u *KitUpdater) downloadKitArchive(ctx context.Context, kit KitManifestTarget, partPath string) error {
+func (u *KitUpdater) downloadKitArchive(ctx context.Context, kit KitManifestTarget, partPath string, progressOffset, totalBytes int64) error {
 	rawURLs := make([]string, 0, 1+len(kit.Mirrors))
 	rawURLs = append(rawURLs, kit.URL)
 	rawURLs = append(rawURLs, kit.Mirrors...)
+	return u.downloadVerifiedArchive(ctx, rawURLs, kit.Bytes, kit.SHA256, partPath, progressOffset, totalBytes)
+}
+
+func (u *KitUpdater) downloadVerifiedArchive(
+	ctx context.Context,
+	rawURLs []string,
+	expectedBytes int64,
+	expectedSHA256 string,
+	partPath string,
+	progressOffset int64,
+	totalBytes int64,
+) error {
 	region := u.currentEffectiveRegion()
 	ordered := orderURLsByRegion(region, rawURLs)
 
@@ -2022,7 +2081,7 @@ func (u *KitUpdater) downloadKitArchive(ctx context.Context, kit KitManifestTarg
 			lastErr = &kitUpdaterError{code: "invalid_download_url", message: err.Error(), err: err}
 			continue
 		}
-		dlErr := u.downloadKitArchiveOnce(ctx, rawURL, kit, partPath)
+		dlErr := u.downloadVerifiedArchiveOnce(ctx, rawURL, expectedBytes, expectedSHA256, partPath, progressOffset, totalBytes)
 		if dlErr == nil {
 			return nil
 		}
@@ -2042,7 +2101,15 @@ func (u *KitUpdater) downloadKitArchive(ctx context.Context, kit KitManifestTarg
 	return lastErr
 }
 
-func (u *KitUpdater) downloadKitArchiveOnce(ctx context.Context, rawURL string, kit KitManifestTarget, partPath string) error {
+func (u *KitUpdater) downloadVerifiedArchiveOnce(
+	ctx context.Context,
+	rawURL string,
+	expectedBytes int64,
+	expectedSHA256 string,
+	partPath string,
+	progressOffset int64,
+	totalBytes int64,
+) error {
 	dlCtx, cancel := context.WithTimeout(ctx, u.downloadTimeout)
 	defer cancel()
 
@@ -2064,10 +2131,10 @@ func (u *KitUpdater) downloadKitArchiveOnce(ctx context.Context, rawURL string, 
 			message: fmt.Sprintf("HTTP %d from %s", resp.StatusCode, sanitizeURLHost(rawURL)),
 		}
 	}
-	if resp.ContentLength > 0 && resp.ContentLength != kit.Bytes {
+	if resp.ContentLength > 0 && resp.ContentLength != expectedBytes {
 		return &kitUpdaterError{
 			code:    "size_mismatch",
-			message: fmt.Sprintf("expected %d bytes, server reported %d", kit.Bytes, resp.ContentLength),
+			message: fmt.Sprintf("expected %d bytes, server reported %d", expectedBytes, resp.ContentLength),
 		}
 	}
 
@@ -2078,7 +2145,7 @@ func (u *KitUpdater) downloadKitArchiveOnce(ctx context.Context, rawURL string, 
 	}
 
 	hasher := sha256.New()
-	limited := io.LimitReader(resp.Body, kit.Bytes+1)
+	limited := io.LimitReader(resp.Body, expectedBytes+1)
 	buf := make([]byte, 32*1024)
 	var downloaded int64
 	startedAt := u.now()
@@ -2088,11 +2155,11 @@ func (u *KitUpdater) downloadKitArchiveOnce(ctx context.Context, rawURL string, 
 		n, readErr := limited.Read(buf)
 		if n > 0 {
 			downloaded += int64(n)
-			if downloaded > kit.Bytes {
+			if downloaded > expectedBytes {
 				_ = out.Close()
 				return &kitUpdaterError{
 					code:    "size_mismatch",
-					message: fmt.Sprintf("download exceeded declared %d bytes", kit.Bytes),
+					message: fmt.Sprintf("download exceeded declared %d bytes", expectedBytes),
 				}
 			}
 			if _, wErr := out.Write(buf[:n]); wErr != nil {
@@ -2111,8 +2178,8 @@ func (u *KitUpdater) downloadKitArchiveOnce(ctx context.Context, rawURL string, 
 				}
 				u.updateStatus(func(s *KitUpdateStatus) {
 					s.State = KitUpdateStateDownloading
-					s.DownloadBytes = kit.Bytes
-					s.DownloadedBytes = downloaded
+					s.DownloadBytes = totalBytes
+					s.DownloadedBytes = progressOffset + downloaded
 					s.SpeedBps = speed
 				})
 			}
@@ -2133,17 +2200,17 @@ func (u *KitUpdater) downloadKitArchiveOnce(ctx context.Context, rawURL string, 
 		return &kitUpdaterError{code: "staging_failed", message: err.Error(), err: err}
 	}
 
-	if downloaded != kit.Bytes {
+	if downloaded != expectedBytes {
 		return &kitUpdaterError{
 			code:    "size_mismatch",
-			message: fmt.Sprintf("downloaded %d bytes, expected %d", downloaded, kit.Bytes),
+			message: fmt.Sprintf("downloaded %d bytes, expected %d", downloaded, expectedBytes),
 		}
 	}
 	actualSHA := hex.EncodeToString(hasher.Sum(nil))
-	if actualSHA != kit.SHA256 {
+	if actualSHA != expectedSHA256 {
 		return &kitUpdaterError{
 			code:    "checksum_mismatch",
-			message: fmt.Sprintf("archive sha256 %s does not match manifest %s", actualSHA, kit.SHA256),
+			message: fmt.Sprintf("archive sha256 %s does not match manifest %s", actualSHA, expectedSHA256),
 		}
 	}
 
@@ -2154,8 +2221,8 @@ func (u *KitUpdater) downloadKitArchiveOnce(ctx context.Context, rawURL string, 
 	}
 	u.updateStatus(func(s *KitUpdateStatus) {
 		s.State = KitUpdateStateDownloading
-		s.DownloadBytes = kit.Bytes
-		s.DownloadedBytes = downloaded
+		s.DownloadBytes = totalBytes
+		s.DownloadedBytes = progressOffset + downloaded
 		s.SpeedBps = finalSpeed
 	})
 	return nil
