@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	// MaxLocalSearchEngines caps concurrent local browser search engines to
-	// protect the local headless pool and avoid search-engine rate limits.
-	MaxLocalSearchEngines = 4
+	// MaxLocalSearchEngines is the upper bound matching all supported local
+	// browser engines (no artificial cap below the full engine list).
+	MaxLocalSearchEngines = 7
 	// MinLocalSearchLimit is the minimum per-search merged result count.
 	MinLocalSearchLimit = 1
 	// DefaultLocalSearchLimit is the default per-search merged result count.
@@ -25,7 +25,7 @@ const (
 
 var (
 	// AvailableLocalSearchEngines lists every supported local browser search engine.
-	AvailableLocalSearchEngines = []string{"google", "bing", "baidu", "brave_web", "sogou", "so360", "yandex"}
+	AvailableLocalSearchEngines = []string{"google", "bing", "baidu", "brave_web", "sogou", "yahoo", "yandex"}
 	// DefaultLocalSearchSources lists the out-of-the-box local browser search engines.
 	DefaultLocalSearchSources = []string{"google", "bing", "baidu"}
 	// AvailableFreeSearchSources lists built-in keyless parallel free sources run locally.
@@ -138,6 +138,23 @@ func normalizeDistinctValues(raw []string, allowed []string, minLen, maxLen int)
 	return out, nil
 }
 
+func filterKnownLocalEngines(raw []string) []string {
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		v := strings.ToLower(strings.TrimSpace(item))
+		if v == "" || !slices.Contains(AvailableLocalSearchEngines, v) {
+			continue
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
 // SanitizeNoticeEngines validates engines reported in a Room search tip notice
 // against the closed set of supported local browser engines and built-in free
 // sources, deduplicating and capping at 10 items. Returns (nil, false) if any
@@ -189,8 +206,8 @@ func GetLocalSearchConfig(ctx context.Context, q LocalSearchStore, tenantID, hum
 	}
 	cfg := DefaultLocalSearchConfig()
 	cfg.Enabled = row.Enabled
-	if len(row.Sources) > 0 {
-		cfg.Sources = slices.Clone(row.Sources)
+	if filtered := filterKnownLocalEngines(row.Sources); len(filtered) > 0 {
+		cfg.Sources = filtered
 	}
 	if row.FreeSources != nil {
 		cfg.FreeSources = slices.Clone(row.FreeSources)
@@ -219,8 +236,8 @@ func UpdateLocalSearchConfig(ctx context.Context, q LocalSearchStore, tenantID, 
 	}
 	if err == nil {
 		current.Enabled = row.Enabled
-		if len(row.Sources) > 0 {
-			current.Sources = slices.Clone(row.Sources)
+		if filtered := filterKnownLocalEngines(row.Sources); len(filtered) > 0 {
+			current.Sources = filtered
 		}
 		if row.FreeSources != nil {
 			current.FreeSources = slices.Clone(row.FreeSources)

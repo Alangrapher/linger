@@ -1818,7 +1818,7 @@ export interface components {
       | "baidu"
       | "brave_web"
       | "sogou"
-      | "so360"
+      | "yahoo"
       | "yandex";
     /**
      * @description Built-in keyless free search source run locally in parallel.
@@ -1828,7 +1828,7 @@ export interface components {
     WebLocalSearchConfig: {
       /** @description Whether local and built-in free search fallback is enabled for this Human. */
       enabled: boolean;
-      /** @description Selected local browser engines (1 to 4). */
+      /** @description Selected local browser engines (at least 1). */
       sources: components["schemas"]["WebLocalSearchEngine"][];
       /** @description Built-in keyless free sources run concurrently with local browser engines. */
       free_sources: components["schemas"]["WebFreeSearchSource"][];

@@ -1328,14 +1328,14 @@ function installSeedRoutes(server: TeamHubTestServer, seed: TeamHubTestSeed) {
           "baidu",
           "brave_web",
           "sogou",
-          "so360",
+          "yahoo",
           "yandex",
         ],
         available_free_sources: ["duckduckgo", "you"],
         enabled: true,
         free_sources: ["duckduckgo", "you"],
         limit: 10,
-        max_engines: 4,
+        max_engines: 7,
         sources: ["google", "bing", "baidu"],
       };
       const patch = (body ?? {}) as Partial<typeof current>;

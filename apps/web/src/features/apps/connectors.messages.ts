@@ -211,7 +211,7 @@ export const connectorMessages = defineMessages("connectors", {
   localSearchEngineBaidu: "Baidu",
   localSearchEngineBraveWeb: "Brave (Web)",
   localSearchEngineSogou: "Sogou",
-  localSearchEngineSo360: "360",
+  localSearchEngineYahoo: "Yahoo",
   localSearchEngineYandex: "Yandex",
   localSearchFreeDuckDuckGo: "DuckDuckGo",
   localSearchFreeYou: "You.com",

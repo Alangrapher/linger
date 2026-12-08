@@ -12,8 +12,8 @@ CREATE TABLE web_local_search_preferences (
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, human_actor_id),
     CONSTRAINT web_local_search_preferences_sources_check CHECK (
-        sources <@ ARRAY['google', 'bing', 'baidu', 'brave_web', 'sogou', 'so360', 'yandex']::text[]
-        AND cardinality(sources) BETWEEN 1 AND 4
+        sources <@ ARRAY['google', 'bing', 'baidu', 'brave_web', 'sogou', 'yahoo', 'yandex']::text[]
+        AND cardinality(sources) BETWEEN 1 AND 7
     ),
     CONSTRAINT web_local_search_preferences_free_sources_check CHECK (
         free_sources <@ ARRAY['duckduckgo', 'you']::text[]

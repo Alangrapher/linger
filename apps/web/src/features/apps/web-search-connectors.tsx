@@ -1,10 +1,10 @@
-import { Globe02Icon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, Globe02Icon } from "@hugeicons/core-free-icons";
 import {
   type UseQueryResult,
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -372,7 +372,7 @@ const LOCAL_ENGINE_LABELS: Record<TeamHubWebLocalSearchEngine, Message> = {
   baidu: m.localSearchEngineBaidu,
   brave_web: m.localSearchEngineBraveWeb,
   sogou: m.localSearchEngineSogou,
-  so360: m.localSearchEngineSo360,
+  yahoo: m.localSearchEngineYahoo,
   yandex: m.localSearchEngineYandex,
 };
 
@@ -392,11 +392,11 @@ const DEFAULT_LOCAL_SEARCH_CONFIG: TeamHubWebLocalSearchConfig = {
     "baidu",
     "brave_web",
     "sogou",
-    "so360",
+    "yahoo",
     "yandex",
   ],
   available_free_sources: ["duckduckgo", "you"],
-  max_engines: 4,
+  max_engines: 7,
 };
 
 function LocalSearchSettingsSection({
@@ -409,7 +409,10 @@ function LocalSearchSettingsSection({
   const t = useT();
   const { client } = useTeamHubRuntime();
   const queryClient = useQueryClient();
+  const [expanded, setExpanded] = useState(false);
+  const mutationSeqRef = useRef(0);
   const current = config ?? DEFAULT_LOCAL_SEARCH_CONFIG;
+
   const update = useMutation({
     mutationFn: (body: TeamHubUpdateWebLocalSearchConfigRequest) =>
       teamHubData(
@@ -418,8 +421,46 @@ function LocalSearchSettingsSection({
           ...(tenantId ? { params: { query: { tenant_id: tenantId } } } : {}),
         }),
       ),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: webSearchQueryKey }),
+    onMutate: async (body) => {
+      const seq = ++mutationSeqRef.current;
+      await queryClient.cancelQueries({ queryKey: webSearchQueryKey });
+      const previous = queryClient.getQueriesData<TeamHubWebSearchBackendList>({
+        queryKey: webSearchQueryKey,
+      });
+      queryClient.setQueriesData<TeamHubWebSearchBackendList>(
+        { queryKey: webSearchQueryKey },
+        (old) => {
+          if (!old) return old;
+          const base = old.local_search ?? DEFAULT_LOCAL_SEARCH_CONFIG;
+          return {
+            ...old,
+            local_search: {
+              ...base,
+              ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+              ...(body.sources !== undefined ? { sources: body.sources } : {}),
+              ...(body.free_sources !== undefined
+                ? { free_sources: body.free_sources }
+                : {}),
+              ...(body.limit !== undefined ? { limit: body.limit } : {}),
+            },
+          };
+        },
+      );
+      return { previous, seq };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (!ctx || ctx.seq !== mutationSeqRef.current) return;
+      for (const [key, data] of ctx.previous) {
+        queryClient.setQueryData(key, data);
+      }
+    },
+    onSuccess: (updated, _vars, ctx) => {
+      if (!ctx || ctx.seq !== mutationSeqRef.current) return;
+      queryClient.setQueriesData<TeamHubWebSearchBackendList>(
+        { queryKey: webSearchQueryKey },
+        (old) => (old ? { ...old, local_search: updated } : old),
+      );
+    },
   });
 
   function toggleEngine(engine: TeamHubWebLocalSearchEngine) {
@@ -432,7 +473,6 @@ function LocalSearchSettingsSection({
       });
       return;
     }
-    if (current.sources.length >= current.max_engines) return;
     update.mutate({ enabled: true, sources: [...current.sources, engine] });
   }
 
@@ -445,84 +485,99 @@ function LocalSearchSettingsSection({
   }
 
   return (
-    <div className="mt-4 flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3.5">
-      <p className="text-sm font-medium text-foreground">
-        {t(m.localSearchHeading)}
-      </p>
+    <div className="mt-4 flex flex-col rounded-xl border border-border/70 bg-muted/20">
+      <button
+        aria-expanded={expanded}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-4 py-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => setExpanded((open) => !open)}
+        type="button"
+      >
+        <span className="text-sm font-medium text-foreground">
+          {t(m.localSearchHeading)}
+        </span>
+        <Icon
+          aria-hidden="true"
+          className={cn(
+            "shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+            expanded && "rotate-90",
+          )}
+          icon={ArrowRight01Icon}
+          size={16}
+        />
+      </button>
 
-      <div className="flex flex-col gap-3 border-t border-border/50 pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-foreground">
-            {t(m.localSearchEnginesLabel)}
-          </p>
-          <div
-            aria-label={t(m.localSearchEnginesLabel)}
-            className="flex flex-wrap items-center gap-1.5"
-            role="group"
-          >
-            {current.available_engines.map((engine) => {
-              const selected = current.sources.includes(engine);
-              const atMin = selected && current.sources.length <= 1;
-              const atMax =
-                !selected && current.sources.length >= current.max_engines;
-              return (
-                <button
-                  aria-pressed={selected}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
-                    selected
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
-                  )}
-                  disabled={update.isPending || atMin || atMax}
-                  key={engine}
-                  onClick={() => toggleEngine(engine)}
-                  type="button"
-                >
-                  {t(LOCAL_ENGINE_LABELS[engine])}
-                </button>
-              );
-            })}
+      {expanded ? (
+        <div className="flex flex-col gap-3 border-t border-border/50 px-4 pt-3 pb-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium text-foreground">
+              {t(m.localSearchEnginesLabel)}
+            </p>
+            <div
+              aria-label={t(m.localSearchEnginesLabel)}
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+            >
+              {current.available_engines.map((engine) => {
+                const selected = current.sources.includes(engine);
+                const atMin = selected && current.sources.length <= 1;
+                return (
+                  <button
+                    aria-pressed={selected}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
+                      selected
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                    )}
+                    disabled={atMin}
+                    key={engine}
+                    onClick={() => toggleEngine(engine)}
+                    type="button"
+                  >
+                    {t(LOCAL_ENGINE_LABELS[engine])}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-foreground">
-            {t(m.localSearchFreeSourcesLabel)}
-          </p>
-          <div
-            aria-label={t(m.localSearchFreeSourcesLabel)}
-            className="flex flex-wrap items-center gap-1.5"
-            role="group"
-          >
-            {current.available_free_sources.map((source) => {
-              const selected = current.free_sources.includes(source);
-              return (
-                <button
-                  aria-pressed={selected}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
-                    selected
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
-                  )}
-                  disabled={update.isPending}
-                  key={source}
-                  onClick={() => toggleFreeSource(source)}
-                  type="button"
-                >
-                  {t(FREE_SOURCE_LABELS[source])}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium text-foreground">
+              {t(m.localSearchFreeSourcesLabel)}
+            </p>
+            <div
+              aria-label={t(m.localSearchFreeSourcesLabel)}
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+            >
+              {current.available_free_sources.map((source) => {
+                const selected = current.free_sources.includes(source);
+                return (
+                  <button
+                    aria-pressed={selected}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      selected
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                    )}
+                    key={source}
+                    onClick={() => toggleFreeSource(source)}
+                    type="button"
+                  >
+                    {t(FREE_SOURCE_LABELS[source])}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      </div>
 
-      {update.error ? (
-        <p className="text-xs text-app-danger" role="alert">
-          {update.error.message}
-        </p>
+          {update.error ? (
+            <p className="text-xs text-app-danger" role="alert">
+              {update.error.message}
+            </p>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

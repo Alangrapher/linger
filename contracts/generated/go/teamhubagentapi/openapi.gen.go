@@ -1223,8 +1223,8 @@ const (
 	WebLocalSearchEngineBing     WebLocalSearchEngine = "bing"
 	WebLocalSearchEngineBraveWeb WebLocalSearchEngine = "brave_web"
 	WebLocalSearchEngineGoogle   WebLocalSearchEngine = "google"
-	WebLocalSearchEngineSo360    WebLocalSearchEngine = "so360"
 	WebLocalSearchEngineSogou    WebLocalSearchEngine = "sogou"
+	WebLocalSearchEngineYahoo    WebLocalSearchEngine = "yahoo"
 	WebLocalSearchEngineYandex   WebLocalSearchEngine = "yandex"
 )
 
@@ -1239,9 +1239,9 @@ func (e WebLocalSearchEngine) Valid() bool {
 		return true
 	case WebLocalSearchEngineGoogle:
 		return true
-	case WebLocalSearchEngineSo360:
-		return true
 	case WebLocalSearchEngineSogou:
+		return true
+	case WebLocalSearchEngineYahoo:
 		return true
 	case WebLocalSearchEngineYandex:
 		return true
@@ -3609,7 +3609,7 @@ type WebLocalSearchConfig struct {
 	// MaxEngines Maximum number of local browser engines allowed at once.
 	MaxEngines int `json:"max_engines"`
 
-	// Sources Selected local browser engines (1 to 4).
+	// Sources Selected local browser engines (at least 1).
 	Sources []WebLocalSearchEngine `json:"sources"`
 }
 

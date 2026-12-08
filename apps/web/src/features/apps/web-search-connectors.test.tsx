@@ -267,7 +267,15 @@ describe("Web search connectors", () => {
     );
     const section = screen.getByRole("region", { name: "Web search" });
     expect(within(section).getByText("No connected apps yet.")).toBeVisible();
-    expect(within(section).getByText("Local search")).toBeVisible();
+    const localSearchToggle = within(section).getByRole("button", {
+      name: "Local search",
+    });
+    expect(localSearchToggle).toHaveAttribute("aria-expanded", "false");
+    expect(
+      within(section).queryByRole("group", { name: "Local browser engines" }),
+    ).toBeNull();
+    fireEvent.click(localSearchToggle);
+    expect(localSearchToggle).toHaveAttribute("aria-expanded", "true");
     expect(
       within(section).getByRole("group", { name: "Local browser engines" }),
     ).toBeVisible();
@@ -307,6 +315,13 @@ describe("Web search connectors", () => {
       "true",
     );
 
+    // Local search starts collapsed; expand to reveal engine and free-source groups.
+    const localSearchHeader = within(section).getByRole("button", {
+      name: "Local search",
+    });
+    expect(localSearchHeader).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(localSearchHeader);
+
     // Default 3 local engines (Google, Bing, Baidu) and 2 parallel free sources are active.
     const enginesGroup = within(section).getByRole("group", {
       name: "Local browser engines",
@@ -321,10 +336,13 @@ describe("Web search connectors", () => {
       within(enginesGroup).getByRole("button", { name: "Baidu" }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(
-      within(enginesGroup).getByRole("button", { name: "Brave (Web)" }),
+      within(enginesGroup).getByRole("button", { name: "Yahoo" }),
     ).toHaveAttribute("aria-pressed", "false");
+    expect(
+      within(enginesGroup).queryByRole("button", { name: "360" }),
+    ).toBeNull();
 
-    // Add a 4th engine (Brave Web); unselected engines then lock at the 4-engine cap.
+    // Selecting more than 4 engines is allowed without locking unselected chips.
     fireEvent.click(
       within(enginesGroup).getByRole("button", { name: "Brave (Web)" }),
     );
@@ -333,9 +351,14 @@ describe("Web search connectors", () => {
         within(enginesGroup).getByRole("button", { name: "Brave (Web)" }),
       ).toHaveAttribute("aria-pressed", "true"),
     );
-    expect(
-      within(enginesGroup).getByRole("button", { name: "Sogou" }),
-    ).toBeDisabled();
+    const yahooButton = within(enginesGroup).getByRole("button", {
+      name: "Yahoo",
+    });
+    expect(yahooButton).not.toBeDisabled();
+    fireEvent.click(yahooButton);
+    await waitFor(() =>
+      expect(yahooButton).toHaveAttribute("aria-pressed", "true"),
+    );
 
     // Only the two local search control groups are rendered (no results-per-search
     // selector, no provider-open card, no authorized-sites card).
@@ -360,7 +383,7 @@ describe("Web search connectors", () => {
       enabled: true,
       free_sources: ["duckduckgo"],
       limit: 10,
-      sources: ["google", "bing", "baidu", "brave_web"],
+      sources: ["google", "bing", "baidu", "brave_web", "yahoo"],
     });
   });
 });

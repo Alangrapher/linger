@@ -593,7 +593,7 @@ components:
           minimum: 1
     WebLocalSearchEngine:
       type: string
-      enum: [google, bing, baidu, brave_web, sogou, so360, yandex]
+      enum: [google, bing, baidu, brave_web, sogou, yahoo, yandex]
       x-enum-varnames:
         [
           WebLocalSearchEngineGoogle,
@@ -601,7 +601,7 @@ components:
           WebLocalSearchEngineBaidu,
           WebLocalSearchEngineBraveWeb,
           WebLocalSearchEngineSogou,
-          WebLocalSearchEngineSo360,
+          WebLocalSearchEngineYahoo,
           WebLocalSearchEngineYandex,
         ]
       description: Local anonymous headless browser search engine identifier.
@@ -630,11 +630,11 @@ components:
         sources:
           type: array
           minItems: 1
-          maxItems: 4
+          maxItems: 7
           uniqueItems: true
           items:
             $ref: "#/components/schemas/WebLocalSearchEngine"
-          description: Selected local browser engines (1 to 4).
+          description: Selected local browser engines (at least 1).
         free_sources:
           type: array
           maxItems: 2
@@ -660,7 +660,7 @@ components:
         max_engines:
           type: integer
           minimum: 1
-          maximum: 4
+          maximum: 7
           description: Maximum number of local browser engines allowed at once.
     UpdateWebLocalSearchConfigRequest:
       type: object
@@ -671,7 +671,7 @@ components:
         sources:
           type: array
           minItems: 1
-          maxItems: 4
+          maxItems: 7
           uniqueItems: true
           items:
             $ref: "#/components/schemas/WebLocalSearchEngine"

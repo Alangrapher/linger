@@ -37,14 +37,14 @@ func TestWebLocalSearchPreferencesAndEventNotices(t *testing.T) {
 		} `json:"local_search"`
 	}
 	decode(t, listBody, &listResp)
-	if !listResp.LocalSearch.Enabled || listResp.LocalSearch.Limit != 10 || listResp.LocalSearch.MaxEngines != 4 ||
+	if !listResp.LocalSearch.Enabled || listResp.LocalSearch.Limit != 10 || listResp.LocalSearch.MaxEngines != 7 ||
 		len(listResp.LocalSearch.Sources) != 3 || len(listResp.LocalSearch.FreeSources) != 2 {
 		t.Fatalf("unexpected default local_search: %+v", listResp.LocalSearch)
 	}
 
-	// 2. Alice updates her preferences; Bob's preferences stay at defaults.
+	// 2. Alice updates her preferences with >4 engines including Yahoo; Bob's preferences stay at defaults.
 	code, _, updateBody := env.request(alice, http.MethodPut, "/v0/web-search/local-search", map[string]any{
-		"sources":      []string{"bing", "baidu", "brave_web", "so360"},
+		"sources":      []string{"bing", "baidu", "brave_web", "yahoo", "sogou"},
 		"free_sources": []string{"duckduckgo"},
 		"limit":        15,
 	}, "")
@@ -78,7 +78,7 @@ func TestWebLocalSearchPreferencesAndEventNotices(t *testing.T) {
 		Limit       int      `json:"limit"`
 	}
 	decode(t, body, &agentCfg)
-	if !agentCfg.Enabled || agentCfg.Limit != 15 || len(agentCfg.Sources) != 4 || len(agentCfg.FreeSources) != 1 {
+	if !agentCfg.Enabled || agentCfg.Limit != 15 || len(agentCfg.Sources) != 5 || len(agentCfg.FreeSources) != 1 {
 		t.Fatalf("unexpected agent read config: %+v", agentCfg)
 	}
 
