@@ -1,9 +1,9 @@
 import { Delete02Icon } from "@hugeicons/core-free-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Field } from "@/components/ui/field";
+import { fieldControlClassName } from "@/components/ui/field";
 import { FormFeedback } from "@/components/ui/form-feedback";
 import { Icon } from "@/components/ui/icon";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,6 +12,7 @@ import { TeamHubError } from "@/features/teamhub/teamhub-error";
 import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
 import { commonMessages } from "@/i18n/common.messages";
 import { useT } from "@/i18n/use-translation";
+import { cn } from "@/lib/cn";
 
 import {
   addRelayNode,
@@ -21,7 +22,6 @@ import {
   removeRelayNode,
   setRelayNodeEnabled,
 } from "./phone-queries";
-import { SettingsSection, settingsCardClassName } from "./settings-ui";
 import { phonesMessages as m } from "./phones-settings.messages";
 
 /**
@@ -35,6 +35,7 @@ export function RelayNodesSection() {
   const queryClient = useQueryClient();
   const nodes = useQuery(relayNodesQueryOptions(client));
   const [url, setUrl] = useState("");
+  const addErrorId = useId();
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: relayNodesQueryKey() });
   const add = useMutation({
@@ -55,25 +56,34 @@ export function RelayNodesSection() {
           : add.error?.message;
 
   return (
-    <SettingsSection
-      description={t(m.relaysDescription)}
-      title={t(m.relaysTitle)}
-    >
+    <section aria-labelledby="relay-nodes-title">
+      <div className="px-4 pt-3 pb-1">
+        <h2
+          className="text-xs font-medium text-muted-foreground"
+          id="relay-nodes-title"
+        >
+          {t(m.relaysTitle)}
+        </h2>
+      </div>
       {nodes.isPending ? (
-        <Skeleton className="h-24 w-full" />
+        <div className="px-4 py-3">
+          <Skeleton className="h-14 w-full" />
+        </div>
       ) : nodes.isError ? (
-        <div className="flex flex-col items-start gap-3">
+        <div className="flex flex-col items-start gap-3 px-4 py-3">
           <FormFeedback tone="danger">{nodes.error.message}</FormFeedback>
-          <Button onClick={() => void nodes.refetch()}>
+          <Button onClick={() => void nodes.refetch()} size="compact">
             {t(commonMessages.retry)}
           </Button>
         </div>
       ) : (
         <>
           {nodes.data.links_off ? (
-            <FormFeedback tone="warning">{t(m.relayLinksOff)}</FormFeedback>
+            <div className="px-4 pt-2 pb-1">
+              <FormFeedback tone="warning">{t(m.relayLinksOff)}</FormFeedback>
+            </div>
           ) : null}
-          <ul aria-label={t(m.relaysTitle)} className={settingsCardClassName}>
+          <ul aria-label={t(m.relaysTitle)} className="divide-inset">
             {nodes.data.items.map((node) => (
               <RelayNodeRow
                 key={node.id}
@@ -84,38 +94,48 @@ export function RelayNodesSection() {
             ))}
           </ul>
           <form
-            className="flex items-start gap-2"
+            className="border-t border-border/50 px-4 py-3"
             onSubmit={(event) => {
               event.preventDefault();
               if (url.trim()) add.mutate();
             }}
           >
-            <Field
-              autoCapitalize="none"
-              autoComplete="off"
-              className="flex-1"
-              error={addError}
-              label={t(m.relayUrlLabel)}
-              onChange={(event) => {
-                setUrl(event.target.value);
-                add.reset();
-              }}
-              placeholder="ws://203.0.113.7:7787"
-              spellCheck={false}
-              value={url}
-            />
-            <Button
-              className="mt-6"
-              disabled={!url.trim()}
-              loading={add.isPending}
-              type="submit"
-            >
-              {t(m.addRelay)}
-            </Button>
+            <div className="flex items-center gap-2">
+              <div className="ui-field-frame min-w-0 flex-1">
+                <input
+                  aria-describedby={addError ? addErrorId : undefined}
+                  aria-invalid={addError ? true : undefined}
+                  aria-label={t(m.relayUrlLabel)}
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  className={cn(fieldControlClassName, "font-mono text-xs")}
+                  onChange={(event) => {
+                    setUrl(event.target.value);
+                    add.reset();
+                  }}
+                  placeholder="ws://203.0.113.7:7787"
+                  spellCheck={false}
+                  value={url}
+                />
+              </div>
+              <Button
+                disabled={!url.trim()}
+                loading={add.isPending}
+                tone="secondary"
+                type="submit"
+              >
+                {t(m.addRelay)}
+              </Button>
+            </div>
+            {addError ? (
+              <p className="mt-1.5 text-xs text-destructive" id={addErrorId}>
+                {addError}
+              </p>
+            ) : null}
           </form>
         </>
       )}
-    </SettingsSection>
+    </section>
   );
 }
 
@@ -146,19 +166,19 @@ function RelayNodeRow({
         ? { tone: "success" as const, text: t(m.relayConnected) }
         : { tone: "neutral" as const, text: t(m.relayConnecting) };
   return (
-    <li className="flex items-center gap-3 px-6 py-4">
+    <li className="flex items-center gap-3 px-4 py-2.5">
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-2 text-sm text-foreground">
+        <p className="flex items-center gap-2 text-sm font-medium text-foreground">
           <span className="truncate">{node.label}</span>
-          <span className="shrink-0 text-xs text-muted-foreground">
+          <span className="shrink-0 text-xs font-normal text-muted-foreground">
             {t(node.kind === "official" ? m.relayOfficial : m.relayCustom)}
           </span>
         </p>
-        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+        <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
           <StatusDot tone={state.tone} />
-          {state.text}
+          <span>{state.text}</span>
           <span aria-hidden>·</span>
-          <span className="truncate font-mono text-xs">{node.url}</span>
+          <span className="truncate font-mono">{node.url}</span>
         </p>
       </div>
       {node.kind === "custom" ? (
@@ -167,25 +187,21 @@ function RelayNodeRow({
           data-voice-risk="never"
           disabled={remove.isPending}
           onClick={() => remove.mutate()}
-          size="compact"
-          tone="ghost"
+          size="compactIcon"
+          tone="ghostDanger"
         >
-          <Icon icon={Delete02Icon} size={16} />
+          <Icon icon={Delete02Icon} size={14} />
         </Button>
       ) : null}
-      <button
-        aria-checked={node.enabled}
+      <input
         aria-label={t(m.relayToggle, { name: node.label })}
-        className={`relative h-4 w-7 shrink-0 rounded-full shadow-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${node.enabled ? "bg-primary" : "bg-input"}`}
+        checked={node.enabled}
+        className="agent-connector-switch shrink-0"
         disabled={toggle.isPending}
-        onClick={() => toggle.mutate(!node.enabled)}
+        onChange={(event) => toggle.mutate(event.target.checked)}
         role="switch"
-        type="button"
-      >
-        <span
-          className={`absolute left-0 top-0.5 size-3 rounded-full bg-card shadow-sm transition-transform duration-150 ${node.enabled ? "translate-x-3.5" : "translate-x-0.5"}`}
-        />
-      </button>
+        type="checkbox"
+      />
     </li>
   );
 }

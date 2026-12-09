@@ -5,6 +5,9 @@ export const phonesMessages = defineMessages("phones", {
   pairPhone: "Pair a phone",
   listLabel: "Paired phones",
   empty: "No phones yet.",
+  connectedCount: "{count} connected",
+  pendingCount: "{count} pending",
+  pairedCount: "{count} paired",
   iphone: "iPhone",
   android: "Android",
   connectedNow: "Connected now",
@@ -38,11 +41,8 @@ export const phonesMessages = defineMessages("phones", {
   approve: "Approve",
   reject: "Not my phone",
   waitingApproval: "Waiting for approval",
-  keepOpenHint:
-    "Keep Linger set to open at login so your phone can reach this computer after a restart.",
+  connectionHeading: "Connection & relay",
   directTitle: "Direct connection",
-  directDescription:
-    "When your phone can reach this computer over the same Wi-Fi or Tailscale, Linger connects directly without a Relay.",
   directLanTitle: "Same Wi-Fi",
   directReady: "Ready",
   directUnavailable: "Unavailable",
@@ -50,8 +50,6 @@ export const phonesMessages = defineMessages("phones", {
   tailscaleBadge: "Away from Wi-Fi",
   tailscaleDetected: "Detected",
   tailscaleNotDetected: "Not detected",
-  tailscaleReadyHint:
-    "Turn on Tailscale on your phone with the same account to connect directly without a Relay.",
   tailscaleSetupGuide: "Setup guide",
   tailscaleHideGuide: "Hide guide",
   tailscaleStep1:
@@ -60,8 +58,11 @@ export const phonesMessages = defineMessages("phones", {
   tailscaleStep3:
     "3. Return here — Linger detects your computer's 100.x.x.x address automatically and connects directly without a Relay.",
   relaysTitle: "Relay nodes",
-  relaysDescription:
-    "Away from this computer's network, phones connect through a Relay node and pick the fastest one themselves. This computer links to every node that is on; each forwards only end-to-end encrypted data.",
+  relaysLinkedSummary: {
+    one: "{count} relay linked",
+    other: "{count} relays linked",
+  },
+  relaysOffSummary: "Relays off",
   relayOfficial: "Official",
   relayCustom: "Custom",
   relayConnected: "Linked",

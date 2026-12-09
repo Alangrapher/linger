@@ -72,7 +72,7 @@ const officialNodes: RelayNode[] = [
 function renderPage(
   phones: () => PairedPhone[],
   relays: () => RelayNode[] = () => officialNodes,
-  direct: { lan?: string[]; tailscale?: string[] } = {},
+  direct: { lan?: string[]; linksOff?: boolean; tailscale?: string[] } = {},
 ) {
   const runtime = createTestTeamHubRuntime();
   runtime.server.on("GET", "/v0/session", () => ({
@@ -86,7 +86,7 @@ function renderPage(
   runtime.server.on("GET", "/v0/me/phones", () => ({ items: phones() }));
   runtime.server.on("GET", "/v0/mobile/relays", () => ({
     items: relays(),
-    links_off: false,
+    links_off: direct.linksOff ?? false,
     ...(direct.lan ? { lan_addresses: direct.lan } : {}),
     ...(direct.tailscale ? { tailscale_addresses: direct.tailscale } : {}),
   }));
@@ -112,6 +112,17 @@ async function openPairing() {
   return screen.getByRole("dialog", { name: "Pair a phone" });
 }
 
+/** Expands the bottom Connection & relay disclosure bar. */
+async function openConnectionSection() {
+  const toggle = await screen.findByRole("button", {
+    name: /Connection & relay/u,
+  });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  return toggle;
+}
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -129,6 +140,7 @@ describe("Settings › Phones", () => {
     expect(rows[1]).toHaveTextContent("iPhone");
     expect(rows[1]).toHaveTextContent("Last seen 3 hours ago");
     expect(rows[1]).toHaveTextContent("Push on");
+    expect(screen.getByText("1 connected")).toBeVisible();
   });
 
   it("says when no phone is paired", async () => {
@@ -271,6 +283,43 @@ describe("Settings › Phones", () => {
     expect(list).not.toHaveTextContent("Ana's Pixel");
   });
 
+  it("folds connection and relay details behind a summary bar until expanded", async () => {
+    renderPage(
+      () => [iphone],
+      () => officialNodes,
+      { lan: ["192.168.1.20"], tailscale: ["100.88.12.34"] },
+    );
+    const toggle = await screen.findByRole("button", {
+      name: /Connection & relay/u,
+    });
+    await waitFor(() =>
+      expect(toggle).toHaveTextContent(
+        "Same Wi-Fi · Tailscale · 1 relay linked",
+      ),
+    );
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "Relay nodes" })).toBeNull();
+    expect(
+      screen.queryByRole("list", { name: "Direct connection" }),
+    ).toBeNull();
+  });
+
+  it("summarizes relays as off when links_off is set", async () => {
+    renderPage(
+      () => [iphone],
+      () => officialNodes,
+      { lan: ["192.168.1.20"], linksOff: true },
+    );
+    const toggle = await screen.findByRole("button", {
+      name: /Connection & relay/u,
+    });
+    await waitFor(() =>
+      expect(toggle).toHaveTextContent("Same Wi-Fi · Relays off"),
+    );
+    fireEvent.click(toggle);
+    expect(await screen.findByText(/keeps no Relay link/u)).toBeInTheDocument();
+  });
+
   it("lists the Relay nodes, turns one off and adds a custom one", async () => {
     let nodes = [...officialNodes];
     const runtime = renderPage(
@@ -300,6 +349,7 @@ describe("Settings › Phones", () => {
     });
     runtime.server.on("PATCH", "/v0/mobile/relays/{relayId}", update);
     runtime.server.on("POST", "/v0/mobile/relays", create);
+    await openConnectionSection();
     const list = await screen.findByRole("list", { name: "Relay nodes" });
     expect(list).toHaveTextContent("Linger Global");
     expect(list).toHaveTextContent("Linked");
@@ -464,6 +514,7 @@ describe("Settings › Phones", () => {
       () => officialNodes,
       { lan: ["192.168.1.20"], tailscale: ["100.88.12.34"] },
     );
+    await openConnectionSection();
     const list = await screen.findByRole("list", {
       name: "Direct connection",
     });
@@ -484,6 +535,7 @@ describe("Settings › Phones", () => {
       () => officialNodes,
       { lan: ["192.168.1.20"], tailscale: [] },
     );
+    await openConnectionSection();
     const list = await screen.findByRole("list", {
       name: "Direct connection",
     });
@@ -502,9 +554,37 @@ describe("Settings › Phones", () => {
       () => [iphone],
       () => officialNodes,
     );
+    await openConnectionSection();
     await screen.findByRole("list", { name: "Relay nodes" });
     expect(
       screen.queryByRole("list", { name: "Direct connection" }),
     ).toBeNull();
+  });
+
+  it("applies destructive hover tone without competing foreground hover on ghost remove buttons", async () => {
+    const customNode: RelayNode = {
+      id: "relay_custom_1",
+      url: "ws://203.0.113.7:7787",
+      label: "Office Relay",
+      kind: "custom",
+      enabled: true,
+      connected: true,
+    };
+    renderPage(
+      () => [pixel],
+      () => [...officialNodes, customNode],
+    );
+    const removePhone = await screen.findByRole("button", {
+      name: "Remove Ana's Pixel",
+    });
+    expect(removePhone.className).toContain("hover:text-destructive");
+    expect(removePhone.className).not.toContain("hover:text-foreground");
+
+    await openConnectionSection();
+    const removeRelay = await screen.findByRole("button", {
+      name: "Remove Office Relay",
+    });
+    expect(removeRelay.className).toContain("hover:text-destructive");
+    expect(removeRelay.className).not.toContain("hover:text-foreground");
   });
 });

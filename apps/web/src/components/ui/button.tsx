@@ -6,6 +6,7 @@ type ButtonSize = "compact" | "compactIcon" | "default" | "icon" | "large";
 type ButtonTone =
   | "danger"
   | "ghost"
+  | "ghostDanger"
   | "info"
   | "primary"
   | "secondary"
@@ -33,6 +34,8 @@ const toneClassName: Record<ButtonTone, string> = {
     "border border-destructive/40 bg-transparent text-destructive hover:border-foreground/15",
   ghost:
     "border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+  ghostDanger:
+    "border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-destructive",
   info: "bg-app-info text-white hover:bg-app-info-hover",
   primary:
     "bg-primary text-primary-foreground shadow-button hover:bg-primary/90",

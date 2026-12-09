@@ -7,7 +7,6 @@ import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
 import { useT } from "@/i18n/use-translation";
 
 import { relayNodesQueryOptions } from "./phone-queries";
-import { SettingsSection, settingsCardClassName } from "./settings-ui";
 import { phonesMessages as m } from "./phones-settings.messages";
 
 /**
@@ -34,76 +33,73 @@ export function DirectConnectionSection() {
   const tailscaleReady = tailscaleAddresses.length > 0;
 
   return (
-    <SettingsSection
-      description={t(m.directDescription)}
-      title={t(m.directTitle)}
-    >
-      <ul aria-label={t(m.directTitle)} className={settingsCardClassName}>
-        <li className="flex items-center gap-3 px-6 py-4">
+    <section aria-labelledby="direct-connection-title">
+      <div className="px-4 pt-3 pb-1">
+        <h2
+          className="text-xs font-medium text-muted-foreground"
+          id="direct-connection-title"
+        >
+          {t(m.directTitle)}
+        </h2>
+      </div>
+
+      <ul aria-label={t(m.directTitle)} className="divide-inset">
+        <li className="flex items-center justify-between gap-3 px-4 py-2.5">
           <div className="min-w-0 flex-1">
-            <p className="text-sm text-foreground">{t(m.directLanTitle)}</p>
-            <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-              <StatusDot
-                tone={lanAddresses.length > 0 ? "success" : "neutral"}
-              />
-              {lanAddresses.length > 0
-                ? t(m.directReady)
-                : t(m.directUnavailable)}
-              {lanAddresses.length > 0 ? (
-                <>
-                  <span aria-hidden>·</span>
-                  <span className="truncate font-mono text-xs">
-                    {lanAddresses.join(", ")}
-                  </span>
-                </>
-              ) : null}
+            <p className="text-sm font-medium text-foreground">
+              {t(m.directLanTitle)}
             </p>
+            {lanAddresses.length > 0 ? (
+              <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                {lanAddresses.join(", ")}
+              </p>
+            ) : null}
           </div>
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <StatusDot tone={lanAddresses.length > 0 ? "success" : "neutral"} />
+            {lanAddresses.length > 0
+              ? t(m.directReady)
+              : t(m.directUnavailable)}
+          </span>
         </li>
 
-        <li className="flex flex-col gap-3 px-6 py-4">
-          <div className="flex items-center gap-3">
+        <li className="flex flex-col gap-2.5 px-4 py-2.5">
+          <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-2 text-sm text-foreground">
+              <p className="flex items-center gap-2 text-sm font-medium text-foreground">
                 <span>{t(m.tailscaleTitle)}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">
+                <span className="shrink-0 text-xs font-normal text-muted-foreground">
                   {t(m.tailscaleBadge)}
                 </span>
               </p>
-              <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+              {tailscaleReady ? (
+                <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                  {tailscaleAddresses.join(", ")}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                 <StatusDot tone={tailscaleReady ? "success" : "neutral"} />
                 {tailscaleReady
                   ? t(m.tailscaleDetected)
                   : t(m.tailscaleNotDetected)}
-                {tailscaleReady ? (
-                  <>
-                    <span aria-hidden>·</span>
-                    <span className="truncate font-mono text-xs">
-                      {tailscaleAddresses.join(", ")}
-                    </span>
-                  </>
-                ) : null}
-              </p>
-              {tailscaleReady ? (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t(m.tailscaleReadyHint)}
-                </p>
+              </span>
+              {!tailscaleReady ? (
+                <Button
+                  aria-expanded={guideOpen}
+                  onClick={() => setGuideOpen((open) => !open)}
+                  size="compact"
+                  tone="ghost"
+                >
+                  {t(guideOpen ? m.tailscaleHideGuide : m.tailscaleSetupGuide)}
+                </Button>
               ) : null}
             </div>
-            {!tailscaleReady ? (
-              <Button
-                aria-expanded={guideOpen}
-                onClick={() => setGuideOpen((open) => !open)}
-                size="compact"
-                tone="ghost"
-              >
-                {t(guideOpen ? m.tailscaleHideGuide : m.tailscaleSetupGuide)}
-              </Button>
-            ) : null}
           </div>
 
           {!tailscaleReady && guideOpen ? (
-            <ol className="flex flex-col gap-1.5 rounded-xl bg-muted/50 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
+            <ol className="flex flex-col gap-1 rounded-xl bg-muted/45 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
               <li>{t(m.tailscaleStep1)}</li>
               <li>{t(m.tailscaleStep2)}</li>
               <li>{t(m.tailscaleStep3)}</li>
@@ -111,6 +107,6 @@ export function DirectConnectionSection() {
           ) : null}
         </li>
       </ul>
-    </SettingsSection>
+    </section>
   );
 }
