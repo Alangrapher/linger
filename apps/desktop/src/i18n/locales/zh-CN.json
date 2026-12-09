@@ -450,5 +450,15 @@
     "sendBusy": "诊断信息正在发送中",
     "sendBusyDetail": "请在 Linger 设置窗口中完成或取消那份报告。",
     "ok": "好"
+  },
+  "contextMenu": {
+    "copyImage": "复制图片",
+    "saveImageAs": "图片另存为…",
+    "saveImageDialogTitle": "图片另存为",
+    "copyLink": "复制链接地址",
+    "cut": "剪切",
+    "copy": "复制",
+    "paste": "粘贴",
+    "selectAll": "全选"
   }
 }
