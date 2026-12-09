@@ -1364,6 +1364,10 @@ Gateway and runs Agents. The daemon exits with the app.
   limits during extraction, cancels in-flight fetches on `DesktopIpcModule.stop()`,
   and reveals macOS executable package extensions / `Contents/Info.plist` folders
   in Finder via `shell.showItemInFolder` instead of `shell.openPath`.
+- `context-menu.ts` (`src/main/context-menu.ts`) attaches a localized native
+  Electron `context-menu` handler to the main content view (providing Copy
+  Image, Save Image As…, Copy Link Address, and standard text edit items while
+  yielding automatically to renderer `preventDefault()` custom menus).
 - Keep Electron imports out of files with unit tests; inject Electron APIs.
 
 ## Local Full Stack
