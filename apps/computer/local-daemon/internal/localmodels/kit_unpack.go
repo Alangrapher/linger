@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -51,7 +52,12 @@ type unpackedKitResult struct {
 // verifyExistingRuntimeDir checks whether an already-unpacked shared Python
 // runtime at <toolsRoot>/python/<sha256> passes full runtime.json, asset
 // SHA-256, and optional bootstrap.sha256 verification.
-func verifyExistingRuntimeDir(toolsRoot, target string, rt KitManifestPythonRuntime) (string, error) {
+func verifyExistingRuntimeDir(ctx context.Context, toolsRoot, target string, rt KitManifestPythonRuntime) (string, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+	}
 	cleanRoot := filepath.Clean(strings.TrimSpace(toolsRoot))
 	finalDir := kitRuntimeDirPath(cleanRoot, rt.SHA256)
 	if err := privatefs.CheckPath(finalDir, "directory", false); err != nil {
@@ -68,7 +74,7 @@ func verifyExistingRuntimeDir(toolsRoot, target string, rt KitManifestPythonRunt
 	if !samePathString(resolvedRuntime, filepath.Join(resolvedRoot, kitRuntimesDirName, rt.SHA256)) {
 		return "", errors.New("runtime directory escapes tools root")
 	}
-	doc, err := verifyRuntimeDirectoryAssets(finalDir, target, rt, nil)
+	doc, err := verifyRuntimeDirectoryAssets(ctx, finalDir, target, rt, nil)
 	if err != nil {
 		return "", err
 	}
@@ -79,7 +85,12 @@ func verifyExistingRuntimeDir(toolsRoot, target string, rt KitManifestPythonRunt
 // runtime tarball into <toolsRoot>/.staging/<sha256>.runtime.unpack/, validates
 // runtime.json and every asset SHA-256 plus optional bootstrap.sha256, and
 // atomically publishes it at <toolsRoot>/python/<sha256>.
-func unpackAndVerifyRuntimeArchive(archivePath, toolsRoot, target string, rt KitManifestPythonRuntime) (string, error) {
+func unpackAndVerifyRuntimeArchive(ctx context.Context, archivePath, toolsRoot, target string, rt KitManifestPythonRuntime) (string, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+	}
 	cleanRoot := filepath.Clean(strings.TrimSpace(toolsRoot))
 	if cleanRoot == "" || cleanRoot == "." {
 		return "", errors.New("tools root is required")
@@ -114,7 +125,7 @@ func unpackAndVerifyRuntimeArchive(archivePath, toolsRoot, target string, rt Kit
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return "", errors.New("runtime archive missing package/ directory")
 	}
-	doc, err := verifyRuntimeDirectoryAssets(stagedDir, target, rt, streamedHashes)
+	doc, err := verifyRuntimeDirectoryAssets(ctx, stagedDir, target, rt, streamedHashes)
 	if err != nil {
 		return "", err
 	}
@@ -124,7 +135,7 @@ func unpackAndVerifyRuntimeArchive(archivePath, toolsRoot, target string, rt Kit
 
 	finalDir := kitRuntimeDirPath(cleanRoot, rt.SHA256)
 	if _, statErr := os.Lstat(finalDir); statErr == nil {
-		if existingPython, verifyErr := verifyExistingRuntimeDir(cleanRoot, target, rt); verifyErr == nil {
+		if existingPython, verifyErr := verifyExistingRuntimeDir(ctx, cleanRoot, target, rt); verifyErr == nil {
 			return existingPython, nil
 		}
 		if err := quarantineInvalidKitDir(stagingRoot, finalDir, rt.SHA256+".runtime"); err != nil {
@@ -132,7 +143,7 @@ func unpackAndVerifyRuntimeArchive(archivePath, toolsRoot, target string, rt Kit
 		}
 	}
 	if err := renameDirRetrying(stagedDir, finalDir); err != nil {
-		if existingPython, verifyErr := verifyExistingRuntimeDir(cleanRoot, target, rt); verifyErr == nil {
+		if existingPython, verifyErr := verifyExistingRuntimeDir(ctx, cleanRoot, target, rt); verifyErr == nil {
 			return existingPython, nil
 		}
 		return "", fmt.Errorf("publish staged runtime: %w", err)
@@ -147,7 +158,12 @@ func unpackAndVerifyRuntimeArchive(archivePath, toolsRoot, target string, rt Kit
 // kit directory passes full tool.json, asset SHA-256, optional bootstrap.sha256,
 // and (for npm-package-v2) paired shared Python runtime verification so it can
 // be reused without re-downloading.
-func verifyExistingKitDir(toolsRoot, target string, kit KitManifestTarget) (unpackedKitResult, error) {
+func verifyExistingKitDir(ctx context.Context, toolsRoot, target string, kit KitManifestTarget) (unpackedKitResult, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return unpackedKitResult{}, err
+		}
+	}
 	cleanRoot := filepath.Clean(strings.TrimSpace(toolsRoot))
 	finalKitDir := filepath.Join(cleanRoot, kit.SHA256)
 	if err := privatefs.CheckPath(finalKitDir, "directory", false); err != nil {
@@ -164,7 +180,7 @@ func verifyExistingKitDir(toolsRoot, target string, kit KitManifestTarget) (unpa
 	if !samePathString(resolvedKit, filepath.Join(resolvedRoot, kit.SHA256)) {
 		return unpackedKitResult{}, errors.New("kit directory escapes tools root")
 	}
-	doc, err := verifyKitDirectoryAssets(finalKitDir, target, kit, nil)
+	doc, err := verifyKitDirectoryAssets(ctx, finalKitDir, target, kit, nil)
 	if err != nil {
 		return unpackedKitResult{}, err
 	}
@@ -173,7 +189,7 @@ func verifyExistingKitDir(toolsRoot, target string, kit KitManifestTarget) (unpa
 		if kit.PythonRuntime == nil {
 			return unpackedKitResult{}, errors.New("v2 kit requires pythonRuntime in manifest")
 		}
-		pythonPath, err = verifyExistingRuntimeDir(cleanRoot, target, *kit.PythonRuntime)
+		pythonPath, err = verifyExistingRuntimeDir(ctx, cleanRoot, target, *kit.PythonRuntime)
 		if err != nil {
 			return unpackedKitResult{}, fmt.Errorf("verify shared python runtime: %w", err)
 		}
@@ -192,8 +208,16 @@ func verifyExistingKitDir(toolsRoot, target string, kit KitManifestTarget) (unpa
 // validates tool.json (schemaVersion, target, sourceCommit, manifestSha256, and
 // every asset SHA-256) plus optional bootstrap.sha256, enforces owner-writable
 // 0700/0600 POSIX permissions and PEP 552 .pyc source mtime alignment, and
-// atomically publishes it at <toolsRoot>/<sha256>.
-func unpackAndVerifyKitArchive(archivePath, toolsRoot, target string, kit KitManifestTarget) (unpackedKitResult, error) {
+// atomically publishes it at <toolsRoot>/<sha256>. When verifiedRuntimePython is
+// non-empty for an npm-package-v2 kit (already verified or unpacked under the
+// update lock), only fast structural binding is re-checked instead of re-hashing
+// the entire shared Python runtime tree.
+func unpackAndVerifyKitArchive(ctx context.Context, archivePath, toolsRoot, target string, kit KitManifestTarget, verifiedRuntimePython string) (unpackedKitResult, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return unpackedKitResult{}, err
+		}
+	}
 	cleanRoot := filepath.Clean(strings.TrimSpace(toolsRoot))
 	if cleanRoot == "" || cleanRoot == "." {
 		return unpackedKitResult{}, errors.New("tools root is required")
@@ -226,7 +250,7 @@ func unpackAndVerifyKitArchive(archivePath, toolsRoot, target string, kit KitMan
 		return unpackedKitResult{}, errors.New("kit archive missing package/ directory")
 	}
 
-	doc, err := verifyKitDirectoryAssets(stagedKitDir, target, kit, streamedHashes)
+	doc, err := verifyKitDirectoryAssets(ctx, stagedKitDir, target, kit, streamedHashes)
 	if err != nil {
 		return unpackedKitResult{}, err
 	}
@@ -238,9 +262,20 @@ func unpackAndVerifyKitArchive(archivePath, toolsRoot, target string, kit KitMan
 		if kit.PythonRuntime == nil {
 			return unpackedKitResult{}, errors.New("v2 kit requires pythonRuntime in manifest")
 		}
-		resolvedV2Python, err = verifyExistingRuntimeDir(cleanRoot, target, *kit.PythonRuntime)
-		if err != nil {
-			return unpackedKitResult{}, fmt.Errorf("verify shared python runtime: %w", err)
+		if verifiedRuntimePython != "" {
+			rtPy, _, rtErr := verifyRuntimeDirectory(cleanRoot, target, manifestRuntimeToToolRuntime(*kit.PythonRuntime))
+			if rtErr != nil {
+				return unpackedKitResult{}, fmt.Errorf("verify shared python runtime: %w", rtErr)
+			}
+			if !samePathString(rtPy, verifiedRuntimePython) {
+				return unpackedKitResult{}, errors.New("verified shared python runtime path mismatch")
+			}
+			resolvedV2Python = rtPy
+		} else {
+			resolvedV2Python, err = verifyExistingRuntimeDir(ctx, cleanRoot, target, *kit.PythonRuntime)
+			if err != nil {
+				return unpackedKitResult{}, fmt.Errorf("verify shared python runtime: %w", err)
+			}
 		}
 	}
 	if err := finalizeStagedKitPermissions(stagedKitDir, pythonRelForPerms, "tool.json"); err != nil {
@@ -249,7 +284,7 @@ func unpackAndVerifyKitArchive(archivePath, toolsRoot, target string, kit KitMan
 
 	finalKitDir := filepath.Join(cleanRoot, kit.SHA256)
 	if _, statErr := os.Lstat(finalKitDir); statErr == nil {
-		if existing, verifyErr := verifyExistingKitDir(cleanRoot, target, kit); verifyErr == nil {
+		if existing, verifyErr := verifyExistingKitDir(ctx, cleanRoot, target, kit); verifyErr == nil {
 			return existing, nil
 		}
 		if err := quarantineInvalidKitDir(stagingRoot, finalKitDir, kit.SHA256); err != nil {
@@ -259,7 +294,7 @@ func unpackAndVerifyKitArchive(archivePath, toolsRoot, target string, kit KitMan
 
 	if err := renameDirRetrying(stagedKitDir, finalKitDir); err != nil {
 		// Another process may have published the same content-addressed kit concurrently.
-		if existing, verifyErr := verifyExistingKitDir(cleanRoot, target, kit); verifyErr == nil {
+		if existing, verifyErr := verifyExistingKitDir(ctx, cleanRoot, target, kit); verifyErr == nil {
 			return existing, nil
 		}
 		return unpackedKitResult{}, fmt.Errorf("publish staged kit: %w", err)
@@ -481,7 +516,12 @@ func ensureNoSymlinkDir(root, relSlash string) error {
 	return nil
 }
 
-func verifyRuntimeDirectoryAssets(runtimeDir, target string, rt KitManifestPythonRuntime, precomputed map[string]unpackedFileHash) (kitRuntimeManifest, error) {
+func verifyRuntimeDirectoryAssets(ctx context.Context, runtimeDir, target string, rt KitManifestPythonRuntime, precomputed map[string]unpackedFileHash) (kitRuntimeManifest, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return kitRuntimeManifest{}, err
+		}
+	}
 	runtimeJSONPath, err := verifyRelativeKitEntry(runtimeDir, "runtime.json", false)
 	if err != nil {
 		return kitRuntimeManifest{}, fmt.Errorf("verify runtime.json entry: %w", err)
@@ -510,6 +550,11 @@ func verifyRuntimeDirectoryAssets(runtimeDir, target string, rt KitManifestPytho
 	}
 
 	for rel, expected := range doc.Assets {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return kitRuntimeManifest{}, err
+			}
+		}
 		if !isSafeKitRelativePath(rel) || !kitHex64Pattern.MatchString(expected) {
 			return kitRuntimeManifest{}, fmt.Errorf("invalid runtime.json asset entry %q", rel)
 		}
@@ -518,13 +563,18 @@ func verifyRuntimeDirectoryAssets(runtimeDir, target string, rt KitManifestPytho
 		}
 	}
 
-	if err := verifyOptionalBootstrapSHA256(runtimeDir, "runtime.json", rt.ManifestSHA256, precomputed); err != nil {
+	if err := verifyOptionalBootstrapSHA256(ctx, runtimeDir, "runtime.json", rt.ManifestSHA256, precomputed); err != nil {
 		return kitRuntimeManifest{}, err
 	}
 	return doc, nil
 }
 
-func verifyKitDirectoryAssets(kitDir, target string, kit KitManifestTarget, precomputed map[string]unpackedFileHash) (kitToolManifest, error) {
+func verifyKitDirectoryAssets(ctx context.Context, kitDir, target string, kit KitManifestTarget, precomputed map[string]unpackedFileHash) (kitToolManifest, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return kitToolManifest{}, err
+		}
+	}
 	toolJSONPath, err := verifyRelativeKitEntry(kitDir, "tool.json", false)
 	if err != nil {
 		return kitToolManifest{}, fmt.Errorf("verify tool.json entry: %w", err)
@@ -551,7 +601,10 @@ func verifyKitDirectoryAssets(kitDir, target string, kit KitManifestTarget, prec
 	}
 	switch doc.SchemaVersion {
 	case 1:
-		if doc.Assets[doc.Python] == "" {
+		if doc.PythonRuntime != nil ||
+			(doc.ArchiveLayout != "" && doc.ArchiveLayout != SupportedKitArchiveLayout) ||
+			kit.PythonRuntime != nil ||
+			doc.Assets[doc.Python] == "" {
 			return kitToolManifest{}, errors.New("kit tool.json metadata mismatch")
 		}
 	case 2:
@@ -570,6 +623,11 @@ func verifyKitDirectoryAssets(kitDir, target string, kit KitManifestTarget, prec
 	}
 
 	for rel, expected := range doc.Assets {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return kitToolManifest{}, err
+			}
+		}
 		if !isSafeKitRelativePath(rel) || !kitHex64Pattern.MatchString(expected) {
 			return kitToolManifest{}, fmt.Errorf("invalid tool.json asset entry %q", rel)
 		}
@@ -578,7 +636,7 @@ func verifyKitDirectoryAssets(kitDir, target string, kit KitManifestTarget, prec
 		}
 	}
 
-	if err := verifyOptionalBootstrapSHA256(kitDir, "tool.json", kit.ManifestSHA256, precomputed); err != nil {
+	if err := verifyOptionalBootstrapSHA256(ctx, kitDir, "tool.json", kit.ManifestSHA256, precomputed); err != nil {
 		return kitToolManifest{}, err
 	}
 	return doc, nil
@@ -611,7 +669,12 @@ func verifyKitAssetChecksum(kitDir, rel, expected string, precomputed map[string
 	return nil
 }
 
-func verifyOptionalBootstrapSHA256(kitDir, manifestName, expectedManifestSHA string, precomputed map[string]unpackedFileHash) error {
+func verifyOptionalBootstrapSHA256(ctx context.Context, kitDir, manifestName, expectedManifestSHA string, precomputed map[string]unpackedFileHash) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	bootstrapPath := filepath.Join(kitDir, "bootstrap.sha256")
 	info, err := os.Lstat(bootstrapPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -631,6 +694,11 @@ func verifyOptionalBootstrapSHA256(kitDir, manifestName, expectedManifestSHA str
 	scanner.Buffer(make([]byte, 0, 4096), 64*1024)
 	sawEntries := 0
 	for scanner.Scan() {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue

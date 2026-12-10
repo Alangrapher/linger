@@ -257,13 +257,13 @@ func setupKitUpdaterTestEnv(t *testing.T, bundledVersion string) *kitUpdaterTest
 		t.Fatal(err)
 	}
 	target := CurrentKitTarget()
-	unpacked, err := unpackAndVerifyKitArchive(archivePath, toolsRoot, target, KitManifestTarget{
+	unpacked, err := unpackAndVerifyKitArchive(context.Background(), archivePath, toolsRoot, target, KitManifestTarget{
 		URL:            "https://releases.heylinger.com/cli/localmodels/" + bundledVersion + "/" + target + ".tgz",
 		SHA256:         bundledArch.sha256,
 		Bytes:          bundledArch.bytes,
 		SourceCommit:   commit,
 		ManifestSHA256: bundledArch.manifestSHA256,
-	})
+	}, "")
 	if err != nil {
 		t.Fatalf("stage bundled kit: %v", err)
 	}

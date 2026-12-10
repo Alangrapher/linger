@@ -563,9 +563,23 @@ func validateKitTargetEntry(target string, kit KitManifestTarget, archiveLayout 
 	if kit.Bytes <= 0 || kit.Bytes > MaxKitArchiveBytes {
 		return &KitManifestError{Code: ErrCodeInvalidKit, Message: "kit bytes must be positive and within bounds"}
 	}
-	if archiveLayout == SupportedKitArchiveLayoutV2 || kit.PythonRuntime != nil {
+	switch archiveLayout {
+	case SupportedKitArchiveLayoutV2:
 		if err := validateKitPythonRuntimeEntry(target, kit.PythonRuntime); err != nil {
 			return err
+		}
+	case SupportedKitArchiveLayout:
+		if kit.PythonRuntime != nil {
+			return &KitManifestError{
+				Code:    ErrCodeInvalidKit,
+				Message: fmt.Sprintf("kit pythonRuntime is not allowed for archiveLayout %q", archiveLayout),
+			}
+		}
+	default:
+		if kit.PythonRuntime != nil {
+			if err := validateKitPythonRuntimeEntry(target, kit.PythonRuntime); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

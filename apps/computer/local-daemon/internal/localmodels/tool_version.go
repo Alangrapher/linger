@@ -123,17 +123,10 @@ func normalizeToolVersion(raw string) string {
 	if _, ok := parsePEP440Version(trimmed); ok {
 		return trimmed
 	}
-	for _, repl := range [][2]string{
-		{"-dev.", ".dev"},
-		{"-rc.", "rc"},
-		{"-a.", "a"},
-		{"-b.", "b"},
-	} {
-		if strings.Contains(trimmed, repl[0]) {
-			candidate := strings.Replace(trimmed, repl[0], repl[1], 1)
-			if _, ok := parsePEP440Version(candidate); ok {
-				return candidate
-			}
+	candidate := npmSemverToPEP440(trimmed)
+	if candidate != trimmed {
+		if _, ok := parsePEP440Version(candidate); ok {
+			return candidate
 		}
 	}
 	return trimmed

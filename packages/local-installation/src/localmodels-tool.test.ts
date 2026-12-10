@@ -3863,3 +3863,191 @@ test("npm-package-v2 installs offline from bundled kit and runtime archives with
     path.join("tools", "localmodels", "python", build.runtimeSource.sha256),
   );
 });
+
+test("npm-package-v2 honors bundledArchivePath: null without falling back to LINGER_LOCALMODELS_TOOL_ARCHIVE", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "linger-v2-null-bundled-"));
+  roots.push(home);
+  await mkdir(path.dirname(regionFile(home)), { recursive: true });
+  await writeFile(
+    regionFile(home),
+    JSON.stringify({
+      schema: REGION_SCHEMA,
+      region: "global",
+      resolved_at: new Date().toISOString(),
+      method: "probe",
+    }),
+  );
+
+  const stage = await mkdtemp(path.join(os.tmpdir(), "linger-v2-nbstage-"));
+  roots.push(stage);
+  const build = await buildV2RuntimeAndKitArchives(stage, {
+    version: "0.2.0",
+    sourceCommit: "d".repeat(40),
+  });
+  const distDir = path.join(stage, "installer");
+  await mkdir(distDir, { recursive: true });
+  const envKit = path.join(distDir, BUNDLED_LOCALMODELS_KIT_FILENAME);
+  const envRt = path.join(distDir, BUNDLED_LOCALMODELS_RUNTIME_FILENAME);
+  // Deliberately write corrupt bytes at the env-var location; bundledArchivePath: null must ignore it.
+  await writeFile(envKit, Buffer.from("corrupt-env-kit"));
+  await writeFile(envRt, Buffer.from("corrupt-env-runtime"));
+  vi.stubEnv("LINGER_LOCALMODELS_TOOL_ARCHIVE", envKit);
+
+  const fetchedUrls: string[] = [];
+  const fetcher = vi.fn(async (input: string | URL | Request) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    fetchedUrls.push(url);
+    if (url === build.runtimeSource.url)
+      return new Response(new Uint8Array(build.runtimeBytes));
+    if (url === build.toolSource.url)
+      return new Response(new Uint8Array(build.kitBytes));
+    return new Response("not found", { status: 404 });
+  });
+
+  try {
+    const tool = await ensureLocalmodelsTool(
+      home,
+      {},
+      {
+        source: build.toolSource,
+        origin: "bundled",
+        bundledArchivePath: null,
+        fetcher,
+      },
+    );
+    expect(fetchedUrls).toEqual([
+      build.runtimeSource.url,
+      build.toolSource.url,
+    ]);
+    expect(tool.python).toContain(build.runtimeSource.sha256);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test.skipIf(process.platform === "win32")(
+  "npm-package-v2 rejects symlinked <toolsRoot>/python parent and emits stage+log events on runtime lock wait",
+  async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "linger-v2-sym-"));
+    roots.push(home);
+    await mkdir(path.dirname(regionFile(home)), { recursive: true });
+    await writeFile(
+      regionFile(home),
+      JSON.stringify({
+        schema: REGION_SCHEMA,
+        region: "global",
+        resolved_at: new Date().toISOString(),
+        method: "probe",
+      }),
+    );
+
+    const stage = await mkdtemp(path.join(os.tmpdir(), "linger-v2-symstage-"));
+    roots.push(stage);
+    const build = await buildV2RuntimeAndKitArchives(stage, {
+      version: "0.2.0",
+      sourceCommit: "e".repeat(40),
+    });
+
+    const fetcher = vi.fn(async (input: string | URL | Request) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (url === build.runtimeSource.url)
+        return new Response(new Uint8Array(build.runtimeBytes));
+      if (url === build.toolSource.url)
+        return new Response(new Uint8Array(build.kitBytes));
+      return new Response("not found", { status: 404 });
+    });
+
+    // 1. Runtime lock contention emits both a stage event and a log event.
+    const rtBase = path.join(home, "tools", "localmodels", "python");
+    const rtLock = path.join(rtBase, "lock");
+    await mkdir(rtLock, { recursive: true, mode: 0o700 });
+    let releaseLock!: () => void;
+    let lockHeld!: () => void;
+    const holding = new Promise<void>((resolve) => {
+      lockHeld = resolve;
+    });
+    const holder = withInstanceLock({ root: rtLock } as Instance, async () => {
+      lockHeld();
+      await new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+    });
+    const events: { kind: string; message?: string }[] = [];
+    try {
+      await holding;
+      const waiting = ensureLocalmodelsTool(
+        home,
+        {
+          onEvent: (event) =>
+            events.push({ kind: event.kind, message: event.message }),
+        },
+        {
+          source: build.toolSource,
+          origin: "active",
+          fetcher,
+          lockPollMs: 10,
+          lockWaitMs: 5_000,
+        },
+      );
+      await vi.waitFor(() =>
+        expect(
+          events.some(
+            (e) =>
+              e.kind === "stage" &&
+              e.message?.includes(
+                "Python runtime download already in progress",
+              ),
+          ),
+        ).toBe(true),
+      );
+      expect(
+        events.some(
+          (e) =>
+            e.kind === "log" &&
+            e.message?.includes(
+              "Waiting for another process preparing the localmodels Python runtime",
+            ),
+        ),
+      ).toBe(true);
+      releaseLock();
+      await holder;
+      const tool = await waiting;
+      expect(tool.python).toContain(build.runtimeSource.sha256);
+    } finally {
+      releaseLock?.();
+      await holder.catch(() => {});
+    }
+
+    // 2. Replacing <toolsRoot>/python with a symlink outside toolsRoot must fail closed.
+    const outside = await mkdtemp(path.join(os.tmpdir(), "linger-v2-outside-"));
+    roots.push(outside);
+    await reopenDirectories(rtBase);
+    await rename(
+      path.join(rtBase, build.runtimeSource.sha256),
+      path.join(outside, build.runtimeSource.sha256),
+    );
+    await rm(rtBase, { recursive: true, force: true });
+    await symlink(outside, rtBase);
+
+    await expect(installedPinnedTool(home, build.toolSource)).rejects.toThrow(
+      /could not be verified/i,
+    );
+    await expect(
+      ensureLocalmodelsTool(
+        home,
+        {},
+        { source: build.toolSource, origin: "active", fetcher },
+      ),
+    ).rejects.toThrow(/owned directory/i);
+  },
+);

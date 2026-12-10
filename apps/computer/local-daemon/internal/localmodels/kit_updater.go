@@ -218,9 +218,15 @@ type verifiedKitCandidate struct {
 }
 
 type kitUpdaterError struct {
-	code    string
-	message string
-	err     error
+	code       string
+	message    string
+	statusCode int
+	err        error
+}
+
+func isTrackNotPublishedError(err error) bool {
+	var ke *kitUpdaterError
+	return errors.As(err, &ke) && (ke.statusCode == http.StatusNotFound || ke.statusCode == http.StatusForbidden)
 }
 
 func (e *kitUpdaterError) Error() string {
@@ -712,51 +718,42 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 		firstErrCode     string
 	)
 
-	for _, ch := range channels {
-		rawManifest, sig, fromPrimaryFeed, fetchErr := u.fetchChannelManifest(ctx, feedURL, ch, curVer, isDirectManifest)
-		if fetchErr != nil {
-			if firstErr == nil {
-				firstErr = fetchErr
-				firstErrCode = errorCodeFor(fetchErr, "fetch_failed")
-			}
-			continue
-		}
-
+	evalFetched := func(ch string, rawManifest []byte, sig string, fromPrimaryFeed bool) (eligible, alreadyAtOrAbove bool) {
 		manifest, verifyErr := VerifyKitManifestV2(rawManifest, sig, verifyOpts)
 		if verifyErr != nil {
 			if firstErr == nil {
 				firstErr = verifyErr
 				firstErrCode = errorCodeFor(verifyErr, "manifest_verification_failed")
 			}
-			continue
+			return false, false
 		}
 		if requestedChannel != "" && manifest.Channel != requestedChannel {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("manifest channel %q does not match requested channel %q", manifest.Channel, requestedChannel)
 				firstErrCode = "channel_mismatch"
 			}
-			continue
+			return false, false
 		}
 		if fromPrimaryFeed && manifest.Channel != ch {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("channel feed %q returned manifest for channel %q", ch, manifest.Channel)
 				firstErrCode = "channel_mismatch"
 			}
-			continue
+			return false, false
 		}
 		if !isDirectManifest && ch == KitChannelStable && manifest.Channel != KitChannelStable {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("stable channel fallback returned non-stable manifest channel %q", manifest.Channel)
 				firstErrCode = "channel_mismatch"
 			}
-			continue
+			return false, false
 		}
 		if !IsChannelAllowedForBaseline(manifest.Channel, manifest.Version, baselineVer) {
 			if requestedChannel != "" && firstErr == nil {
 				firstErr = fmt.Errorf("channel %q version %s is not allowed for stable baseline %s", manifest.Channel, manifest.Version, baselineVer)
 				firstErrCode = "channel_disallowed"
 			}
-			continue
+			return false, false
 		}
 
 		versionCmp := 1
@@ -767,7 +764,7 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 					firstErr = cmpErr
 					firstErrCode = "invalid_version"
 				}
-				continue
+				return false, false
 			}
 			versionCmp = cmp
 		}
@@ -786,19 +783,19 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 					"active_sequence", activeSeq,
 				)
 				sawValidResponse = true
-				continue
+				return false, true
 			}
 			seqErr := fmt.Errorf("manifest sequence %d is older than active sequence %d", manifest.Sequence, activeSeq)
 			if firstErr == nil {
 				firstErr = seqErr
 				firstErrCode = "sequence_rollback"
 			}
-			continue
+			return false, false
 		}
 
 		sawValidResponse = true
 		if versionCmp <= 0 {
-			continue
+			return false, true
 		}
 
 		kitTarget, compatErr := ValidateKitManifestCompatibility(manifest, verifyOpts)
@@ -816,13 +813,13 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 				if bestIncompat == nil || compareKitVersionGT(cand.version, bestIncompat.version) {
 					bestIncompat = cand
 				}
-				continue
+				return false, false
 			}
 			if firstErr == nil {
 				firstErr = compatErr
 				firstErrCode = errorCodeFor(compatErr, "manifest_validation_failed")
 			}
-			continue
+			return false, false
 		}
 
 		// Rollout gate: percent == 0 is an instant kill-switch even on manual checks.
@@ -832,7 +829,7 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 				"channel", manifest.Channel,
 				"percent", manifest.Rollout.Percent,
 			)
-			continue
+			return false, false
 		}
 
 		// Skip versions previously rolled back in rejected.json unless explicitly forced.
@@ -841,7 +838,7 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 				"version", manifest.Version,
 				"sha256", kitTarget.SHA256,
 			)
-			continue
+			return false, false
 		}
 
 		cand := &verifiedKitCandidate{
@@ -857,6 +854,87 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 		if bestCandidate == nil || candidateBetter(cand, bestCandidate) {
 			bestCandidate = cand
 		}
+		return true, false
+	}
+
+	trimmedFeed := strings.TrimRight(feedURL, "/")
+	for _, ch := range channels {
+		if isDirectManifest {
+			rawManifest, sig, fetchErr := u.fetchManifestPair(ctx, feedURL, feedURL+".sig")
+			if fetchErr != nil {
+				if firstErr == nil {
+					firstErr = fetchErr
+					firstErrCode = errorCodeFor(fetchErr, "fetch_failed")
+				}
+				continue
+			}
+			evalFetched(ch, rawManifest, sig, false)
+			continue
+		}
+
+		// Evaluate contract-major split-track feed (channels/v4/<ch>) first.
+		// Fall back to the root feed (channels/<ch>) when v4 is unpublished
+		// (HTTP 404/403) or produces no eligible candidate (e.g. partial rollout,
+		// kill-switch, rejected.json, or higher version floor). Skip probing the
+		// same CDN host twice on non-404/403 transport/timeout/5xx errors so
+		// npm fallback runs within the check timeout budget.
+		v4URL := fmt.Sprintf("%s/channels/v%d/%s/manifest.json", trimmedFeed, SupportedKitCLIContractMajorV4, ch)
+		rootURL := fmt.Sprintf("%s/channels/%s/manifest.json", trimmedFeed, ch)
+
+		var (
+			primaryErr         error
+			skipRootCDNProbe   bool
+			v4PrimaryReachable bool
+		)
+		v4Raw, v4Sig, v4Err := u.fetchManifestPair(ctx, v4URL, v4URL+".sig")
+		if v4Err == nil {
+			v4PrimaryReachable = true
+			eligible, alreadyAtOrAbove := evalFetched(ch, v4Raw, v4Sig, true)
+			if eligible || alreadyAtOrAbove {
+				continue
+			}
+		} else if !isTrackNotPublishedError(v4Err) {
+			primaryErr = v4Err
+			skipRootCDNProbe = true
+		}
+
+		if !skipRootCDNProbe {
+			rootRaw, rootSig, rootErr := u.fetchManifestPair(ctx, rootURL, rootURL+".sig")
+			if rootErr == nil {
+				evalFetched(ch, rootRaw, rootSig, true)
+				continue
+			}
+			if v4PrimaryReachable && isTrackNotPublishedError(rootErr) {
+				continue
+			}
+			primaryErr = rootErr
+		}
+
+		if primaryErr == nil {
+			primaryErr = v4Err
+		}
+		if u.disableNpmFallback {
+			if firstErr == nil && primaryErr != nil {
+				firstErr = primaryErr
+				firstErrCode = errorCodeFor(primaryErr, "fetch_failed")
+			}
+			continue
+		}
+
+		u.logger.Info("localmodels.kit_update.channel_feed_fallback_npm",
+			"channel", ch,
+			"error", primaryErr,
+		)
+		fbRaw, fbSig, fallbackErr := u.fetchManifestViaNpmFallback(ctx, feedURL, ch, curVer)
+		if fallbackErr != nil {
+			if firstErr == nil {
+				combined := fmt.Errorf("channel feed failed (%w); npm fallback failed: %w", primaryErr, fallbackErr)
+				firstErr = combined
+				firstErrCode = errorCodeFor(combined, "fetch_failed")
+			}
+			continue
+		}
+		evalFetched(ch, fbRaw, fbSig, false)
 	}
 
 	if bestCandidate != nil {
@@ -867,7 +945,7 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (Kit
 		u.mu.Unlock()
 		downloadBytes := bestCandidate.kit.Bytes
 		if bestCandidate.kit.PythonRuntime != nil {
-			if _, rtErr := verifyExistingRuntimeDir(u.toolsRoot, bestCandidate.target, *bestCandidate.kit.PythonRuntime); rtErr != nil {
+			if _, _, rtErr := verifyRuntimeDirectory(u.toolsRoot, bestCandidate.target, manifestRuntimeToToolRuntime(*bestCandidate.kit.PythonRuntime)); rtErr != nil {
 				downloadBytes += bestCandidate.kit.PythonRuntime.Bytes
 			}
 		}
@@ -1069,7 +1147,7 @@ func (u *KitUpdater) stageAndVerifyCandidate(
 	defer unlock()
 
 	// Fast path: reuse an already-unpacked kit directory if it passes full verification.
-	if existing, verifyErr := verifyExistingKitDir(u.toolsRoot, cand.target, cand.kit); verifyErr == nil {
+	if existing, verifyErr := verifyExistingKitDir(ctx, u.toolsRoot, cand.target, cand.kit); verifyErr == nil {
 		u.updateStatus(func(s *KitUpdateStatus) {
 			s.State = KitUpdateStateVerifying
 			s.CurrentVersion = curVer
@@ -1086,6 +1164,8 @@ func (u *KitUpdater) stageAndVerifyCandidate(
 			return unpackedKitResult{}, &kitUpdaterError{code: "smoke_test_failed", message: smokeErr.Error(), err: smokeErr}
 		}
 		return existing, nil
+	} else if ctx.Err() != nil {
+		return unpackedKitResult{}, &kitUpdaterError{code: "canceled", message: ctx.Err().Error(), err: ctx.Err()}
 	}
 
 	stagingRoot := filepath.Join(u.toolsRoot, kitStagingDirName)
@@ -1093,10 +1173,17 @@ func (u *KitUpdater) stageAndVerifyCandidate(
 		return unpackedKitResult{}, &kitUpdaterError{code: "staging_failed", message: err.Error(), err: err}
 	}
 
-	var runtimeNeedsDownload bool
-	var totalBytes = cand.kit.Bytes
+	var (
+		runtimeNeedsDownload  bool
+		verifiedRuntimePython string
+		totalBytes            = cand.kit.Bytes
+	)
 	if cand.kit.PythonRuntime != nil {
-		if _, rtErr := verifyExistingRuntimeDir(u.toolsRoot, cand.target, *cand.kit.PythonRuntime); rtErr != nil {
+		if existingPython, rtErr := verifyExistingRuntimeDir(ctx, u.toolsRoot, cand.target, *cand.kit.PythonRuntime); rtErr == nil {
+			verifiedRuntimePython = existingPython
+		} else if ctx.Err() != nil {
+			return unpackedKitResult{}, &kitUpdaterError{code: "canceled", message: ctx.Err().Error(), err: ctx.Err()}
+		} else {
 			runtimeNeedsDownload = true
 			totalBytes += cand.kit.PythonRuntime.Bytes
 		}
@@ -1126,9 +1213,11 @@ func (u *KitUpdater) stageAndVerifyCandidate(
 		if err := u.downloadVerifiedArchive(ctx, rtURLs, rt.Bytes, rt.SHA256, rtPartPath, 0, totalBytes); err != nil {
 			return unpackedKitResult{}, err
 		}
-		if _, err := unpackAndVerifyRuntimeArchive(rtPartPath, u.toolsRoot, cand.target, rt); err != nil {
+		unpackedRuntimePython, err := unpackAndVerifyRuntimeArchive(ctx, rtPartPath, u.toolsRoot, cand.target, rt)
+		if err != nil {
 			return unpackedKitResult{}, &kitUpdaterError{code: "unpack_verify_failed", message: err.Error(), err: err}
 		}
+		verifiedRuntimePython = unpackedRuntimePython
 		downloadedOffset = rt.Bytes
 	}
 
@@ -1146,7 +1235,7 @@ func (u *KitUpdater) stageAndVerifyCandidate(
 		s.SpeedBps = 0
 	})
 
-	unpacked, err := unpackAndVerifyKitArchive(partPath, u.toolsRoot, cand.target, cand.kit)
+	unpacked, err := unpackAndVerifyKitArchive(ctx, partPath, u.toolsRoot, cand.target, cand.kit, verifiedRuntimePython)
 	if err != nil {
 		return unpackedKitResult{}, &kitUpdaterError{code: "unpack_verify_failed", message: err.Error(), err: err}
 	}
@@ -1805,48 +1894,6 @@ func (u *KitUpdater) waitForActiveJobs(ctx context.Context, deadline time.Time) 
 	}
 }
 
-func (u *KitUpdater) fetchChannelManifest(ctx context.Context, feedBaseURL, channel, curVer string, directManifest bool) (rawManifest []byte, sig string, fromPrimaryFeed bool, err error) {
-	var manifestURL, sigURL string
-	if directManifest {
-		manifestURL = feedBaseURL
-		sigURL = feedBaseURL + ".sig"
-		rawManifest, sig, primaryErr := u.fetchManifestPair(ctx, manifestURL, sigURL)
-		if primaryErr == nil {
-			return rawManifest, sig, false, nil
-		}
-		return nil, "", false, primaryErr
-	}
-
-	trimmed := strings.TrimRight(feedBaseURL, "/")
-	// Prefer contract-major split-track feed (channels/v4/<ch>) when published,
-	// falling back transparently to the root feed (channels/<ch>).
-	primaryCandidates := []string{
-		fmt.Sprintf("%s/channels/v%d/%s/manifest.json", trimmed, SupportedKitCLIContractMajorV4, channel),
-		fmt.Sprintf("%s/channels/%s/manifest.json", trimmed, channel),
-	}
-	var primaryErr error
-	for _, candidateURL := range primaryCandidates {
-		rawManifest, sig, err := u.fetchManifestPair(ctx, candidateURL, candidateURL+".sig")
-		if err == nil {
-			return rawManifest, sig, true, nil
-		}
-		primaryErr = err
-	}
-	if u.disableNpmFallback {
-		return nil, "", false, primaryErr
-	}
-
-	u.logger.Info("localmodels.kit_update.channel_feed_fallback_npm",
-		"channel", channel,
-		"error", primaryErr,
-	)
-	rawManifest, sig, fallbackErr := u.fetchManifestViaNpmFallback(ctx, feedBaseURL, channel, curVer)
-	if fallbackErr != nil {
-		return nil, "", false, fmt.Errorf("channel feed failed (%w); npm fallback failed: %w", primaryErr, fallbackErr)
-	}
-	return rawManifest, sig, false, nil
-}
-
 func (u *KitUpdater) fetchManifestPair(ctx context.Context, manifestURL, sigURL string) ([]byte, string, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, u.checkTimeout)
 	defer cancel()
@@ -2248,8 +2295,9 @@ func (u *KitUpdater) fetchBoundedBytes(ctx context.Context, rawURL string, maxBy
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, &kitUpdaterError{
-			code:    "http_status_error",
-			message: fmt.Sprintf("HTTP %d from %s", resp.StatusCode, sanitizeURLHost(rawURL)),
+			code:       "http_status_error",
+			statusCode: resp.StatusCode,
+			message:    fmt.Sprintf("HTTP %d from %s", resp.StatusCode, sanitizeURLHost(rawURL)),
 		}
 	}
 	if resp.ContentLength > maxBytes {

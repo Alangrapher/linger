@@ -685,7 +685,11 @@ function parseManifestStructure(raw: Record<string, unknown>): KitManifestV2 {
         `invalid kit target key "${target}"`,
       );
     }
-    kits[target] = parseKitTargetEntry(target, targetValue);
+    kits[target] = parseKitTargetEntry(
+      target,
+      targetValue,
+      compatibility.archiveLayout,
+    );
   }
 
   return {
@@ -909,7 +913,11 @@ function parseKitPythonRuntimeEntry(
   };
 }
 
-function parseKitTargetEntry(target: string, raw: unknown): KitManifestTarget {
+function parseKitTargetEntry(
+  target: string,
+  raw: unknown,
+  archiveLayout?: string,
+): KitManifestTarget {
   if (!isPlainRecord(raw)) {
     throw new KitManifestError("invalid_kit", "kit entry must be an object");
   }
@@ -973,10 +981,25 @@ function parseKitTargetEntry(target: string, raw: unknown): KitManifestTarget {
       "kit bytes must be positive and within bounds",
     );
   }
-  const pythonRuntime =
-    raw.pythonRuntime !== undefined
-      ? parseKitPythonRuntimeEntry(target, raw.pythonRuntime)
-      : undefined;
+  let pythonRuntime: KitManifestPythonRuntime | undefined;
+  if (archiveLayout === SUPPORTED_ARCHIVE_LAYOUT_V2) {
+    if (raw.pythonRuntime === undefined) {
+      throw new KitManifestError(
+        "invalid_kit",
+        `archiveLayout "${SUPPORTED_ARCHIVE_LAYOUT_V2}" requires pythonRuntime for target "${target}"`,
+      );
+    }
+    pythonRuntime = parseKitPythonRuntimeEntry(target, raw.pythonRuntime);
+  } else if (archiveLayout === SUPPORTED_ARCHIVE_LAYOUT) {
+    if (raw.pythonRuntime !== undefined) {
+      throw new KitManifestError(
+        "invalid_kit",
+        `kit pythonRuntime is not allowed for archiveLayout "${archiveLayout}"`,
+      );
+    }
+  } else if (raw.pythonRuntime !== undefined) {
+    pythonRuntime = parseKitPythonRuntimeEntry(target, raw.pythonRuntime);
+  }
   return {
     url: raw.url,
     ...(mirrors && mirrors.length > 0 ? { mirrors } : {}),
@@ -1341,7 +1364,7 @@ export function validateLocalmodelsManifestCompatibility(
       `manifest has no kit for target "${target}"`,
     );
   }
-  parseKitTargetEntry(target, kit);
+  parseKitTargetEntry(target, kit, compat.archiveLayout);
   if (
     compat.archiveLayout === SUPPORTED_ARCHIVE_LAYOUT_V2 &&
     !kit.pythonRuntime
@@ -1671,6 +1694,50 @@ export async function clearActiveKitRecord(toolsRoot: string): Promise<void> {
   await rm(activeKitFilePath(toolsRoot), { force: true });
 }
 
+export async function verifySharedRuntimeContainer(
+  toolsRoot: string,
+  runtimeDir: string,
+  sha256: string,
+) {
+  const cleanRoot = path.resolve(toolsRoot);
+  const pythonParent = path.join(cleanRoot, KIT_RUNTIMES_DIR_NAME);
+  const parentInfo = await lstat(pythonParent);
+  if (
+    parentInfo.isSymbolicLink() ||
+    !parentInfo.isDirectory() ||
+    (process.platform !== "win32" && parentInfo.uid !== process.getuid?.())
+  ) {
+    throw new Error(
+      "Upstream tool kit runtime parent must be an owned directory.",
+    );
+  }
+  const runtimeInfo = await lstat(runtimeDir);
+  if (
+    runtimeInfo.isSymbolicLink() ||
+    !runtimeInfo.isDirectory() ||
+    (process.platform !== "win32" && runtimeInfo.uid !== process.getuid?.())
+  ) {
+    throw new Error(
+      "Upstream tool kit shared runtime must be an owned directory.",
+    );
+  }
+  const [resolvedRoot, resolvedRuntime] = await Promise.all([
+    realpath(cleanRoot),
+    realpath(runtimeDir),
+  ]);
+  if (
+    !samePathString(
+      resolvedRuntime,
+      path.join(resolvedRoot, KIT_RUNTIMES_DIR_NAME, sha256),
+    )
+  ) {
+    throw new Error(
+      "Upstream tool kit shared runtime escapes owned directory.",
+    );
+  }
+  return runtimeInfo;
+}
+
 export async function readVerifiedActiveKit(
   toolsRoot: string,
   options: VerifyLocalmodelsManifestOptions & {
@@ -1809,17 +1876,11 @@ export async function readVerifiedActiveKit(
       KIT_RUNTIMES_DIR_NAME,
       expectedRuntime.sha256,
     );
-    const runtimeDirInfo = await lstat(runtimeDir);
-    if (
-      runtimeDirInfo.isSymbolicLink() ||
-      !runtimeDirInfo.isDirectory() ||
-      (process.platform !== "win32" &&
-        runtimeDirInfo.uid !== process.getuid?.())
-    ) {
-      throw new Error(
-        "active kit shared runtime directory must be an owned non-symlink dir",
-      );
-    }
+    await verifySharedRuntimeContainer(
+      cleanRoot,
+      runtimeDir,
+      expectedRuntime.sha256,
+    );
     const runtimeJsonPath = await verifyRelativeKitEntry(
       runtimeDir,
       "runtime.json",
@@ -1861,6 +1922,9 @@ export async function readVerifiedActiveKit(
   } else {
     if (
       toolManifest.schemaVersion !== 1 ||
+      (toolManifest.archiveLayout !== undefined &&
+        toolManifest.archiveLayout !== SUPPORTED_ARCHIVE_LAYOUT) ||
+      toolManifest.pythonRuntime !== undefined ||
       typeof toolManifest.platform !== "string" ||
       typeof toolManifest.arch !== "string" ||
       `${toolManifest.platform}-${toolManifest.arch}` !== expectedTarget ||

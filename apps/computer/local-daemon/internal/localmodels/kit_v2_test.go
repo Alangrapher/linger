@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -290,7 +291,7 @@ func TestUnpackAndVerifyV2SharedRuntimeAndThinKit(t *testing.T) {
 		ManifestSHA256: rt.manifestSHA256,
 		Python:         rt.pythonRel,
 	}
-	unpackedRT, err := unpackAndVerifyRuntimeArchive(rtArchivePath, toolsRoot, target, rtSpec)
+	unpackedRT, err := unpackAndVerifyRuntimeArchive(context.Background(), rtArchivePath, toolsRoot, target, rtSpec)
 	if err != nil {
 		t.Fatalf("unpackAndVerifyRuntimeArchive: %v", err)
 	}
@@ -299,7 +300,7 @@ func TestUnpackAndVerifyV2SharedRuntimeAndThinKit(t *testing.T) {
 	if unpackedRT != expectedRTPython {
 		t.Fatalf("unpacked runtime python = %q, want %q", unpackedRT, expectedRTPython)
 	}
-	if _, err := verifyExistingRuntimeDir(toolsRoot, target, rtSpec); err != nil {
+	if _, err := verifyExistingRuntimeDir(context.Background(), toolsRoot, target, rtSpec); err != nil {
 		t.Fatalf("verifyExistingRuntimeDir: %v", err)
 	}
 
@@ -315,7 +316,7 @@ func TestUnpackAndVerifyV2SharedRuntimeAndThinKit(t *testing.T) {
 		ManifestSHA256: kit.manifestSHA256,
 		PythonRuntime:  &rtSpec,
 	}
-	unpackedKit, err := unpackAndVerifyKitArchive(kitArchivePath, toolsRoot, target, kitSpec)
+	unpackedKit, err := unpackAndVerifyKitArchive(context.Background(), kitArchivePath, toolsRoot, target, kitSpec, "")
 	if err != nil {
 		t.Fatalf("unpackAndVerifyKitArchive v2: %v", err)
 	}
@@ -326,7 +327,7 @@ func TestUnpackAndVerifyV2SharedRuntimeAndThinKit(t *testing.T) {
 		t.Fatalf("v2 ModuleDirectory = %q, want %q", unpackedKit.ModuleDirectory, filepath.Join(toolsRoot, kit.sha256, "modules"))
 	}
 
-	reused, err := verifyExistingKitDir(toolsRoot, target, kitSpec)
+	reused, err := verifyExistingKitDir(context.Background(), toolsRoot, target, kitSpec)
 	if err != nil {
 		t.Fatalf("verifyExistingKitDir v2: %v", err)
 	}
@@ -366,7 +367,7 @@ func TestUnpackAndVerifyV2SharedRuntimeAndThinKit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(expectedRTDir, "runtime.json"), []byte(`{"tampered":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyExistingKitDir(toolsRoot, target, kitSpec); err == nil {
+	if _, err := verifyExistingKitDir(context.Background(), toolsRoot, target, kitSpec); err == nil {
 		t.Fatal("expected verifyExistingKitDir to fail on tampered shared runtime.json")
 	}
 }
@@ -571,5 +572,205 @@ func TestNormalizeToolVersionPrereleases(t *testing.T) {
 		if got := normalizeToolVersion(input); got != want {
 			t.Errorf("normalizeToolVersion(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestKitUpdaterV4TrackFallsBackToRootWhenIneligible(t *testing.T) {
+	target := CurrentKitTarget()
+	rt := buildRunnableV2RuntimeArchive(t, "3.12.16-r20260325.1a2b3c4d", fakeKitPythonConfig{})
+	kitV2 := buildRunnableV2ThinKitArchive(t, "0.2.0rc1", strings.Repeat("5", 40), rt, fakeKitPythonConfig{})
+	kitV1 := buildRunnableKitArchive(t, "0.1.0.dev120", strings.Repeat("6", 40), fakeKitPythonConfig{})
+
+	cases := []struct {
+		name         string
+		customizeV4  manifestCustomizeFunc
+		preRejectV4  bool
+		v4StatusCode int
+		wantRootHits int32
+		wantState    KitUpdateState
+		wantVersion  string
+	}{
+		{
+			name: "v4 kill-switched (rollout 0) falls back to root v3",
+			customizeV4: func(doc map[string]any) {
+				doc["rollout"].(map[string]any)["percent"] = 0
+			},
+			wantRootHits: 1,
+			wantState:    KitUpdateStateAvailable,
+			wantVersion:  "0.1.0.dev120",
+		},
+		{
+			name:         "v4 rejected in rejected.json falls back to root v3",
+			preRejectV4:  true,
+			wantRootHits: 1,
+			wantState:    KitUpdateStateAvailable,
+			wantVersion:  "0.1.0.dev120",
+		},
+		{
+			name: "v4 incompatible minLingerVersion falls back to compatible root v3",
+			customizeV4: func(doc map[string]any) {
+				doc["compatibility"].(map[string]any)["minLingerVersion"] = "0.9.0"
+			},
+			wantRootHits: 1,
+			wantState:    KitUpdateStateAvailable,
+			wantVersion:  "0.1.0.dev120",
+		},
+		{
+			name:         "v4 HTTP 403 (CloudFront missing object) falls back to root v3",
+			v4StatusCode: http.StatusForbidden,
+			wantRootHits: 1,
+			wantState:    KitUpdateStateAvailable,
+			wantVersion:  "0.1.0.dev120",
+		},
+		{
+			name:         "v4 HTTP 503 skips redundant root CDN probe",
+			v4StatusCode: http.StatusServiceUnavailable,
+			wantRootHits: 0,
+			wantState:    KitUpdateStateFailed,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupKitUpdaterTestEnv(t, "0.1.0.dev114")
+			v4Raw, v4Sig := signV2KitManifestForArchive(t, env.signer, KitChannelNext, 200, kitV2, tc.customizeV4)
+			rootRaw, rootSig := signKitManifestForArchive(t, env.signer, KitChannelNext, 120, kitV1, nil, nil)
+			if tc.preRejectV4 {
+				if err := RecordRejectedKit(env.toolsRoot, RejectedKitEntry{
+					Version:    kitV2.version,
+					SHA256:     kitV2.sha256,
+					Reason:     "rolled_back",
+					RejectedAt: time.Now().UTC().Format(time.RFC3339),
+				}); err != nil {
+					t.Fatalf("RecordRejectedKit: %v", err)
+				}
+			}
+
+			var rootHits atomic.Int32
+			ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/cli/localmodels/channels/v4/next/manifest.json":
+					if tc.v4StatusCode != 0 {
+						w.WriteHeader(tc.v4StatusCode)
+						return
+					}
+					_, _ = w.Write(v4Raw)
+				case "/cli/localmodels/channels/v4/next/manifest.json.sig":
+					if tc.v4StatusCode != 0 {
+						w.WriteHeader(tc.v4StatusCode)
+						return
+					}
+					_, _ = w.Write([]byte(v4Sig))
+				case "/cli/localmodels/channels/next/manifest.json":
+					rootHits.Add(1)
+					_, _ = w.Write(rootRaw)
+				case "/cli/localmodels/channels/next/manifest.json.sig":
+					_, _ = w.Write([]byte(rootSig))
+				case "/cli/localmodels/channels/v4/stable/manifest.json",
+					"/cli/localmodels/channels/v4/stable/manifest.json.sig",
+					"/cli/localmodels/channels/stable/manifest.json",
+					"/cli/localmodels/channels/stable/manifest.json.sig":
+					http.NotFound(w, r)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer ts.Close()
+
+			updater := NewKitUpdater(KitUpdaterOptions{
+				ToolHandle:         env.handle,
+				BundledTool:        env.bundled,
+				ToolsRoot:          env.toolsRoot,
+				StateDirectory:     env.stateDir,
+				BaseDirectory:      env.baseDir,
+				ComputerID:         "comp-v4-fallback-" + target,
+				LingerVersion:      "0.2.4",
+				DaemonVersion:      "0.77.0",
+				PublicKeys:         env.signer.publicKeys(),
+				HTTPClient:         newRoutedTLSClient(ts),
+				DisableNpmFallback: true,
+				DisableAutoCheck:   true,
+			})
+			st, err := updater.Check(context.Background(), KitCheckOptions{Channel: KitChannelNext})
+			if tc.wantState == KitUpdateStateFailed {
+				if err == nil {
+					t.Fatalf("expected Check error for %s, got status %+v", tc.name, st)
+				}
+			} else if err != nil {
+				t.Fatalf("Check(%s): %v", tc.name, err)
+			}
+			if st.State != tc.wantState {
+				t.Fatalf("state = %q, want %q (status=%+v)", st.State, tc.wantState, st)
+			}
+			if tc.wantVersion != "" && st.AvailableVersion != tc.wantVersion {
+				t.Fatalf("AvailableVersion = %q, want %q", st.AvailableVersion, tc.wantVersion)
+			}
+			if got := rootHits.Load(); got != tc.wantRootHits {
+				t.Fatalf("rootFeedHits = %d, want %d", got, tc.wantRootHits)
+			}
+		})
+	}
+}
+
+func TestKitManifestV1ForbidsPythonRuntimeAndRejectsSchemaMismatch(t *testing.T) {
+	signer := newTestKitSigner(t, "test-v1-v2-key", 0x31)
+	target := CurrentKitTarget()
+	rt := buildRunnableV2RuntimeArchive(t, "3.12.16-r20260325.1a2b3c4d", fakeKitPythonConfig{})
+	kitV2 := buildRunnableV2ThinKitArchive(t, "0.2.0rc1", strings.Repeat("7", 40), rt, fakeKitPythonConfig{})
+
+	raw, sig := signV2KitManifestForArchive(t, signer, KitChannelNext, 200, kitV2, func(doc map[string]any) {
+		doc["compatibility"].(map[string]any)["archiveLayout"] = SupportedKitArchiveLayout
+	})
+	_, err := VerifyKitManifestV2(raw, sig, VerifyKitManifestOptions{
+		PublicKeys: signer.publicKeys(),
+		Target:     target,
+	})
+	if err == nil {
+		t.Fatal("expected VerifyKitManifestV2 to reject pythonRuntime under archiveLayout npm-package-v1")
+	}
+
+	// Verify schemaVersion: 1 tool.json is rejected when expected manifest specifies PythonRuntime (v2).
+	toolsRoot := t.TempDir()
+	kitV1 := buildRunnableKitArchive(t, "0.1.0.dev114", strings.Repeat("8", 40), fakeKitPythonConfig{})
+	v1Archive := filepath.Join(t.TempDir(), "v1.tgz")
+	if err := os.WriteFile(v1Archive, kitV1.archiveBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v1Spec := KitManifestTarget{
+		URL:            "https://releases.heylinger.com/cli/localmodels/0.1.0.dev114/" + target + ".tgz",
+		SHA256:         kitV1.sha256,
+		Bytes:          kitV1.bytes,
+		SourceCommit:   kitV1.commit,
+		ManifestSHA256: kitV1.manifestSHA256,
+	}
+	unpackedV1, err := unpackAndVerifyKitArchive(context.Background(), v1Archive, toolsRoot, target, v1Spec, "")
+	if err != nil {
+		t.Fatalf("unpack v1 baseline: %v", err)
+	}
+	mismatchedV2Expected := v1Spec
+	mismatchedV2Expected.PythonRuntime = &KitManifestPythonRuntime{
+		Package:        rt.pkg,
+		Version:        rt.version,
+		URL:            "https://releases.heylinger.com/cli/localmodels/python/" + rt.version + "/" + target + ".tgz",
+		SHA256:         rt.sha256,
+		Bytes:          rt.bytes,
+		ManifestSHA256: rt.manifestSHA256,
+		Python:         rt.pythonRel,
+	}
+	if _, err := verifyKitDirectoryAssets(context.Background(), unpackedV1.KitDir, target, mismatchedV2Expected, nil); err == nil {
+		t.Fatal("expected verifyKitDirectoryAssets to reject schemaVersion 1 tool.json when expected manifest specifies PythonRuntime")
+	}
+	if _, _, _, err := verifyKitDirectory(toolsRoot, unpackedV1.KitDir, target, &mismatchedV2Expected); err == nil {
+		t.Fatal("expected verifyKitDirectory to reject schemaVersion 1 tool.json when expected manifest specifies PythonRuntime")
+	}
+
+	// Canceled context must abort verifyExistingKitDir / verifyExistingRuntimeDir promptly.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := verifyExistingKitDir(canceledCtx, toolsRoot, target, v1Spec); !errors.Is(err, context.Canceled) {
+		t.Fatalf("verifyExistingKitDir(canceled) err = %v, want context.Canceled", err)
+	}
+	if _, err := verifyExistingRuntimeDir(canceledCtx, toolsRoot, target, *mismatchedV2Expected.PythonRuntime); !errors.Is(err, context.Canceled) {
+		t.Fatalf("verifyExistingRuntimeDir(canceled) err = %v, want context.Canceled", err)
 	}
 }

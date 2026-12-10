@@ -485,7 +485,10 @@ func verifyKitDirectory(cleanRoot, rawKitDir, target string, expected *KitManife
 	}
 	switch doc.SchemaVersion {
 	case 1:
-		if doc.Assets[doc.Python] == "" {
+		if doc.PythonRuntime != nil ||
+			(doc.ArchiveLayout != "" && doc.ArchiveLayout != SupportedKitArchiveLayout) ||
+			(expected != nil && expected.PythonRuntime != nil) ||
+			doc.Assets[doc.Python] == "" {
 			return "", "", "", fmt.Errorf("%s kit tool.json metadata invalid", kind)
 		}
 		pythonPath, err = verifyRelativeKitEntry(expectedDir, doc.Python, false)
@@ -539,6 +542,17 @@ func verifyToolPythonRuntimeMatch(target, docPython string, rt kitToolPythonRunt
 		}
 	}
 	return nil
+}
+
+func manifestRuntimeToToolRuntime(rt KitManifestPythonRuntime) kitToolPythonRuntime {
+	return kitToolPythonRuntime{
+		Package:        rt.Package,
+		Version:        rt.Version,
+		SHA256:         rt.SHA256,
+		Bytes:          rt.Bytes,
+		ManifestSHA256: rt.ManifestSHA256,
+		Python:         rt.Python,
+	}
 }
 
 func verifyRuntimeDirectory(cleanRoot, target string, rt kitToolPythonRuntime) (pythonPath, runtimeDir string, err error) {
