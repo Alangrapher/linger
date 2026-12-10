@@ -1,9 +1,6 @@
 import { defineMessages } from "@/i18n/messages";
 
 export const phonesMessages = defineMessages("phones", {
-  comingSoonTitle: "Mobile app coming soon",
-  comingSoonDescription:
-    "The Linger mobile app is not available yet. When it launches, you will be able to pair your phone here.",
   pairPhone: "Pair a phone",
   listLabel: "Paired phones",
   empty: "No phones yet.",
@@ -43,8 +40,6 @@ export const phonesMessages = defineMessages("phones", {
   keepOpenHint:
     "Keep Linger set to open at login so your phone can reach this computer after a restart.",
   directTitle: "Direct connection",
-  directDescription:
-    "When your phone can reach this computer over the same Wi-Fi or Tailscale, Linger connects directly without a Relay.",
   directLanTitle: "Same Wi-Fi",
   directReady: "Ready",
   directUnavailable: "Unavailable",
@@ -52,8 +47,6 @@ export const phonesMessages = defineMessages("phones", {
   tailscaleBadge: "Away from Wi-Fi",
   tailscaleDetected: "Detected",
   tailscaleNotDetected: "Not detected",
-  tailscaleReadyHint:
-    "Turn on Tailscale on your phone with the same account to connect directly without a Relay.",
   tailscaleSetupGuide: "Setup guide",
   tailscaleHideGuide: "Hide guide",
   tailscaleStep1:
@@ -61,22 +54,10 @@ export const phonesMessages = defineMessages("phones", {
   tailscaleStep2: "2. Turn Tailscale on on both devices.",
   tailscaleStep3:
     "3. Return here — Linger detects your computer's 100.x.x.x address automatically and connects directly without a Relay.",
-  relaysTitle: "Relay nodes",
-  relaysDescription:
-    "Away from this computer's network, phones connect through a Relay node and pick the fastest one themselves. This computer links to every node that is on; each forwards only end-to-end encrypted data.",
-  relayOfficial: "Official",
-  relayCustom: "Custom",
-  relayConnected: "Linked",
-  relayConnecting: "Linking",
+  relayTitle: "Relay",
+  relayConnected: "Connected",
+  relayConnecting: "Connecting",
   relayOff: "Off",
-  relayToggle: "Use {name}",
-  removeRelay: "Remove {name}",
-  relayUrlLabel: "Add a node",
-  addRelay: "Add",
-  invalidRelayUrl:
-    "Enter a ws:// or wss:// address with no path, such as ws://203.0.113.7:7787.",
-  relayExists: "This node is already listed.",
-  tooManyRelays: "Remove a node you added before adding another.",
-  relayLinksOff:
-    "This computer keeps no Relay link: TEAMHUB_MOBILE_RELAY_URL is set to off/empty, or it runs on the public development seed. Phones reach it on the same Wi-Fi or over Tailscale only.",
+  relayUnavailable: "Unavailable",
+  relayToggle: "Use Relay",
 });

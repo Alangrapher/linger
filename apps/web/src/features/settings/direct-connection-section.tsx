@@ -12,7 +12,7 @@ import { phonesMessages as m } from "./phones-settings.messages";
 /**
  * Direct-connection routes this computer advertises to paired phones: local
  * Wi-Fi (RFC 1918) and Tailscale (RFC 6598 100.64.0.0/10). Shares the
- * `/v0/mobile/relays` query with RelayNodesSection so no extra poll runs.
+ * `/v0/mobile/relays` query with RelaySection so no extra poll runs.
  */
 export function DirectConnectionSection() {
   const t = useT();
@@ -28,26 +28,20 @@ export function DirectConnectionSection() {
     return null;
   }
 
-  const lanAddresses = nodes.data.lan_addresses ?? [];
-  const tailscaleAddresses = nodes.data.tailscale_addresses ?? [];
-  const tailscaleReady = tailscaleAddresses.length > 0;
+  const lanReady = (nodes.data.lan_addresses?.length ?? 0) > 0;
+  const tailscaleReady = (nodes.data.tailscale_addresses?.length ?? 0) > 0;
 
   return (
     <section
       aria-labelledby="direct-connection-title"
       className="flex flex-col gap-3"
     >
-      <div className="flex flex-col gap-1">
-        <h2
-          className="text-sm font-medium text-foreground"
-          id="direct-connection-title"
-        >
-          {t(m.directTitle)}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          {t(m.directDescription)}
-        </p>
-      </div>
+      <h2
+        className="text-sm font-medium text-foreground"
+        id="direct-connection-title"
+      >
+        {t(m.directTitle)}
+      </h2>
 
       <ul
         aria-label={t(m.directTitle)}
@@ -57,20 +51,8 @@ export function DirectConnectionSection() {
           <div className="min-w-0 flex-1">
             <p className="text-sm text-foreground">{t(m.directLanTitle)}</p>
             <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-              <StatusDot
-                tone={lanAddresses.length > 0 ? "success" : "neutral"}
-              />
-              {lanAddresses.length > 0
-                ? t(m.directReady)
-                : t(m.directUnavailable)}
-              {lanAddresses.length > 0 ? (
-                <>
-                  <span aria-hidden>·</span>
-                  <span className="truncate font-mono text-xs">
-                    {lanAddresses.join(", ")}
-                  </span>
-                </>
-              ) : null}
+              <StatusDot tone={lanReady ? "success" : "neutral"} />
+              {lanReady ? t(m.directReady) : t(m.directUnavailable)}
             </p>
           </div>
         </li>
@@ -89,20 +71,7 @@ export function DirectConnectionSection() {
                 {tailscaleReady
                   ? t(m.tailscaleDetected)
                   : t(m.tailscaleNotDetected)}
-                {tailscaleReady ? (
-                  <>
-                    <span aria-hidden>·</span>
-                    <span className="truncate font-mono text-xs">
-                      {tailscaleAddresses.join(", ")}
-                    </span>
-                  </>
-                ) : null}
               </p>
-              {tailscaleReady ? (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t(m.tailscaleReadyHint)}
-                </p>
-              ) : null}
             </div>
             {!tailscaleReady ? (
               <Button

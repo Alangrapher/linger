@@ -14,7 +14,6 @@ import { NavLink, Outlet, useLocation, useParams } from "react-router";
 import { Icon } from "@/components/ui/icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { localComputersQueryOptions } from "@/features/local-computer/local-computer-queries";
-import { teamHubSessionQueryOptions } from "@/features/rooms/room-queries";
 import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
 import { useT } from "@/i18n/use-translation";
 
@@ -33,13 +32,8 @@ export function SettingsLayout() {
     enabled: Boolean(tenantId),
     retry: false,
   });
-  const session = useQuery({
-    ...teamHubSessionQueryOptions(client),
-    retry: false,
-  });
   const phones = useQuery({
     ...pairedPhonesQueryOptions(client),
-    enabled: session.data?.mobile_enabled === true,
     retry: false,
   });
 
