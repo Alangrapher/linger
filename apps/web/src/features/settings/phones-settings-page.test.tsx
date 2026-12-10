@@ -74,23 +74,33 @@ function renderPage(
   relays: () => RelayNode[] = () => officialNodes,
   direct: { lan?: string[]; tailscale?: string[] } = {},
 ) {
+  let masterEnabled = true;
   const runtime = createTestTeamHubRuntime();
-  runtime.server.on("GET", "/v0/session", () => ({
-    account_id: runtime.seed.identity.account.id,
-    created_at: "2026-10-15T00:00:00Z",
-    expires_at: "2026-10-16T00:00:00Z",
-    id: "session-test",
-    identity: runtime.seed.identity,
-    mobile_enabled: true,
-  }));
   runtime.server.on("GET", "/v0/me/phones", () => ({ items: phones() }));
   runtime.server.on("GET", "/v0/mobile/relays", () => ({
-    items: relays(),
+    enabled: masterEnabled,
+    items: relays().map((node) => ({
+      ...node,
+      connected: masterEnabled && node.connected,
+    })),
     links_off: false,
     ...(direct.lan ? { lan_addresses: direct.lan } : {}),
     ...(direct.tailscale ? { tailscale_addresses: direct.tailscale } : {}),
   }));
-  render(
+  runtime.server.on("PATCH", "/v0/mobile/relays", ({ body }) => {
+    masterEnabled = (body as { enabled: boolean }).enabled;
+    return {
+      enabled: masterEnabled,
+      items: relays().map((node) => ({
+        ...node,
+        connected: masterEnabled && node.connected,
+      })),
+      links_off: false,
+      ...(direct.lan ? { lan_addresses: direct.lan } : {}),
+      ...(direct.tailscale ? { tailscale_addresses: direct.tailscale } : {}),
+    };
+  });
+  const view = render(
     <QueryClientProvider
       client={
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -101,7 +111,7 @@ function renderPage(
       </TeamHubRuntimeProvider>
     </QueryClientProvider>,
   );
-  return runtime;
+  return Object.assign(runtime, { unmount: view.unmount });
 }
 
 /** Opens the pairing dialog once the paired list it compares against loads. */
@@ -251,8 +261,9 @@ describe("Settings › Phones", () => {
     });
     runtime.server.on("DELETE", "/v0/me/phones/{phoneId}", remove);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Remove Ana's Pixel" }),
+      await screen.findByRole("button", { name: "Actions for Ana's Pixel" }),
     );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
     const dialog = screen.getByRole("dialog", { name: "Remove Ana's Pixel?" });
     expect(dialog).toHaveTextContent(
       "It disconnects at once and must be paired again.",
@@ -271,73 +282,176 @@ describe("Settings › Phones", () => {
     expect(list).not.toHaveTextContent("Ana's Pixel");
   });
 
-  it("lists the Relay nodes, turns one off and adds a custom one", async () => {
-    let nodes = [...officialNodes];
-    const runtime = renderPage(
-      () => [iphone],
-      () => nodes,
-    );
-    const update = vi.fn(
-      ({ params, body }: { params: Record<string, string>; body: unknown }) => {
-        const { enabled } = body as { enabled: boolean };
-        nodes = nodes.map((node) =>
-          node.id === params.relayId ? { ...node, enabled } : node,
-        );
-        return nodes.find((node) => node.id === params.relayId);
-      },
-    );
-    const create = vi.fn(({ body }: { body: unknown }) => {
-      const node: RelayNode = {
-        id: "relay_custom",
-        url: (body as { url: string }).url,
-        label: "203.0.113.7:7787",
-        kind: "custom",
-        enabled: true,
-        connected: false,
-      };
-      nodes = [...nodes, node];
-      return node;
-    });
-    runtime.server.on("PATCH", "/v0/mobile/relays/{relayId}", update);
-    runtime.server.on("POST", "/v0/mobile/relays", create);
-    const list = await screen.findByRole("list", { name: "Relay nodes" });
-    expect(list).toHaveTextContent("Linger Global");
-    expect(list).toHaveTextContent("Linked");
-    fireEvent.click(
-      within(list).getByRole("switch", { name: "Use Linger Mainland China" }),
-    );
-    await waitFor(() => expect(update).toHaveBeenCalledOnce());
-    expect(update.mock.calls[0]?.[0].body).toEqual({ enabled: false });
-    fireEvent.change(screen.getByLabelText("Add a node"), {
-      target: { value: "ws://203.0.113.7:7787" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    await waitFor(() => expect(create).toHaveBeenCalledOnce());
-    expect(create.mock.calls[0]?.[0].body).toEqual({
+  it("toggles the persisted Relay master switch atomically across unmounts without mutating per-node flags and surfaces errors", async () => {
+    const activeCustom: RelayNode = {
+      id: "relay_custom_active",
+      url: "ws://192.168.1.50:7787",
+      label: "192.168.1.50:7787",
+      kind: "custom",
+      enabled: true,
+      connected: true,
+    };
+    const disabledCustom: RelayNode = {
+      id: "relay_custom_disabled",
       url: "ws://203.0.113.7:7787",
+      label: "203.0.113.7:7787",
+      kind: "custom",
+      enabled: false,
+      connected: false,
+    };
+    const nodes = [...officialNodes, activeCustom, disabledCustom];
+    let masterEnabled = true;
+    let shouldFail = false;
+    const runtime = createTestTeamHubRuntime();
+    runtime.server.on("GET", "/v0/me/phones", () => ({ items: [iphone] }));
+    runtime.server.on("GET", "/v0/mobile/relays", () => ({
+      enabled: masterEnabled,
+      items: nodes.map((node) => ({
+        ...node,
+        connected: masterEnabled && node.enabled && node.connected,
+      })),
+      links_off: false,
+    }));
+    const updateMaster = vi.fn(({ body }: { body: unknown }) => {
+      if (shouldFail) {
+        return teamHubErrorResponse(
+          502,
+          "UPSTREAM_ERROR",
+          "Relay update failed",
+        );
+      }
+      masterEnabled = (body as { enabled: boolean }).enabled;
+      return {
+        enabled: masterEnabled,
+        items: nodes.map((node) => ({
+          ...node,
+          connected: masterEnabled && node.enabled && node.connected,
+        })),
+        links_off: false,
+      };
     });
+    const updateNode = vi.fn();
+    runtime.server.on("PATCH", "/v0/mobile/relays", updateMaster);
+    runtime.server.on("PATCH", "/v0/mobile/relays/{relayId}", updateNode);
+
+    const mountPage = () =>
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <TeamHubRuntimeProvider runtime={runtime}>
+            <PhonesSettingsPage />
+          </TeamHubRuntimeProvider>
+        </QueryClientProvider>,
+      );
+
+    const first = mountPage();
+    let section = await screen.findByRole("region", {
+      name: "Away from Wi-Fi",
+    });
+    let toggle = await within(section).findByRole("switch", {
+      name: "Use Relay",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(section).toHaveTextContent("Relay");
+    expect(section).toHaveTextContent("Connected");
+    expect(section).not.toHaveTextContent("Linger Global");
+    expect(screen.queryByText("Add a node")).toBeNull();
+
+    // Pause Relay, then unmount completely (simulating tab switch / reload).
+    fireEvent.click(toggle);
+    await waitFor(() => expect(updateMaster).toHaveBeenCalledOnce());
+    expect(updateMaster.mock.calls[0]?.[0].body).toEqual({ enabled: false });
+    expect(updateNode).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute("aria-checked", "false"),
+    );
+    expect(section).toHaveTextContent("Off");
+    first.unmount();
+
+    // Remount with a fresh QueryClient; master switch stays Off, error surfaces cleanly, then resume restores exact per-node flags.
+    mountPage();
+    section = await screen.findByRole("region", { name: "Away from Wi-Fi" });
+    toggle = await within(section).findByRole("switch", {
+      name: "Use Relay",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(section).toHaveTextContent("Off");
+
+    shouldFail = true;
+    fireEvent.click(toggle);
     expect(
-      await within(list).findByText("203.0.113.7:7787"),
-    ).toBeInTheDocument();
+      await within(section).findByText("Relay update failed"),
+    ).toBeVisible();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    shouldFail = false;
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+    expect(within(section).queryByText("Relay update failed")).toBeNull();
+    expect(section).toHaveTextContent("Connected");
+    expect(updateNode).not.toHaveBeenCalled();
+    expect(
+      nodes.find((node) => node.id === "relay_custom_active")?.enabled,
+    ).toBe(true);
+    expect(
+      nodes.find((node) => node.id === "relay_custom_disabled")?.enabled,
+    ).toBe(false);
   });
 
-  it("shows coming soon without querying mobile APIs when mobile_enabled is false", async () => {
+  it("shows Unavailable with a disabled switch when Relay links are off", async () => {
     const runtime = createTestTeamHubRuntime();
-    runtime.server.on("GET", "/v0/session", () => ({
+    runtime.server.on("GET", "/v0/me/phones", () => ({ items: [] }));
+    runtime.server.on("GET", "/v0/mobile/relays", () => ({
+      items: [],
+      links_off: true,
+    }));
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TeamHubRuntimeProvider runtime={runtime}>
+          <PhonesSettingsPage />
+        </TeamHubRuntimeProvider>
+      </QueryClientProvider>,
+    );
+    const section = await screen.findByRole("region", {
+      name: "Away from Wi-Fi",
+    });
+    const toggle = await within(section).findByRole("switch", {
+      name: "Use Relay",
+    });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(section).toHaveTextContent("Unavailable");
+  });
+
+  it("queries phones and relay nodes directly without waiting on /v0/session and retries after a list error", async () => {
+    const runtime = createTestTeamHubRuntime();
+    const getSession = vi.fn(() => ({
       account_id: runtime.seed.identity.account.id,
       created_at: "2026-10-15T00:00:00Z",
       expires_at: "2026-10-16T00:00:00Z",
       id: "session-test",
       identity: runtime.seed.identity,
-      mobile_enabled: false,
     }));
-    const listPhones = vi.fn(() => ({ items: [] }));
-    const listRelays = vi.fn(() => ({
+    let attempts = 0;
+    runtime.server.on("GET", "/v0/session", getSession);
+    runtime.server.on("GET", "/v0/me/phones", () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return teamHubErrorResponse(502, "UPSTREAM_ERROR", "Temporary failure");
+      }
+      return { items: [pixel] };
+    });
+    runtime.server.on("GET", "/v0/mobile/relays", () => ({
       items: officialNodes,
       links_off: false,
     }));
-    runtime.server.on("GET", "/v0/me/phones", listPhones);
-    runtime.server.on("GET", "/v0/mobile/relays", listRelays);
 
     render(
       <QueryClientProvider
@@ -351,39 +465,14 @@ describe("Settings › Phones", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("Linger mobile coming soon")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Pair a phone" })).toBeNull();
-    expect(screen.queryByRole("list", { name: "Relay nodes" })).toBeNull();
-    expect(listPhones).not.toHaveBeenCalled();
-    expect(listRelays).not.toHaveBeenCalled();
-  });
+    expect(await screen.findByText("Temporary failure")).toBeVisible();
+    expect(getSession).not.toHaveBeenCalled();
 
-  it("shows coming soon without querying mobile APIs when older TeamHub omits mobile_enabled", async () => {
-    const runtime = createTestTeamHubRuntime();
-    const listPhones = vi.fn(() => ({ items: [] }));
-    const listRelays = vi.fn(() => ({
-      items: officialNodes,
-      links_off: false,
-    }));
-    runtime.server.on("GET", "/v0/me/phones", listPhones);
-    runtime.server.on("GET", "/v0/mobile/relays", listRelays);
-
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <TeamHubRuntimeProvider runtime={runtime}>
-          <PhonesSettingsPage />
-        </TeamHubRuntimeProvider>
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText("Linger mobile coming soon")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Pair a phone" })).toBeNull();
-    expect(listPhones).not.toHaveBeenCalled();
-    expect(listRelays).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Ana's Pixel")).toBeVisible();
+    expect(
+      await screen.findByRole("switch", { name: "Use Relay" }),
+    ).toBeVisible();
   });
 
   it("falls back to a manual copy input when clipboard writeText is denied", async () => {
@@ -418,93 +507,62 @@ describe("Settings › Phones", () => {
     }
   });
 
-  it("falls back to coming soon when /v0/me/phones answers MOBILE_NOT_AVAILABLE", async () => {
-    const runtime = createTestTeamHubRuntime();
-    runtime.server.on("GET", "/v0/session", () => ({
-      account_id: runtime.seed.identity.account.id,
-      created_at: "2026-10-15T00:00:00Z",
-      expires_at: "2026-10-16T00:00:00Z",
-      id: "session-test",
-      identity: runtime.seed.identity,
-      mobile_enabled: true,
-    }));
-    runtime.server.on("GET", "/v0/me/phones", () =>
-      teamHubErrorResponse(
-        503,
-        "MOBILE_NOT_AVAILABLE",
-        "Mobile app support is not enabled on this deployment",
-      ),
-    );
-    const listRelays = vi.fn(() => ({
-      items: officialNodes,
-      links_off: false,
-    }));
-    runtime.server.on("GET", "/v0/mobile/relays", listRelays);
-
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <TeamHubRuntimeProvider runtime={runtime}>
-          <PhonesSettingsPage />
-        </TeamHubRuntimeProvider>
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText("Linger mobile coming soon")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Pair a phone" })).toBeNull();
-    expect(listRelays).not.toHaveBeenCalled();
+  it("omits the platform label when the phone name already matches it", async () => {
+    renderPage(() => [{ ...iphone, name: "iPhone" }]);
+    const list = await screen.findByRole("list", { name: "Paired phones" });
+    expect(within(list).getAllByText("iPhone")).toHaveLength(1);
   });
 
-  it("shows detected LAN and Tailscale direct addresses", async () => {
+  it("groups Same Wi-Fi and Away from Wi-Fi (Relay + Tailscale) without exposing raw IPs or nodes", async () => {
     renderPage(
       () => [iphone],
       () => officialNodes,
       { lan: ["192.168.1.20"], tailscale: ["100.88.12.34"] },
     );
-    const list = await screen.findByRole("list", {
-      name: "Direct connection",
-    });
-    expect(list).toHaveTextContent("Same Wi-Fi");
-    expect(list).toHaveTextContent("Ready");
-    expect(list).toHaveTextContent("192.168.1.20");
-    expect(list).toHaveTextContent("Tailscale");
-    expect(list).toHaveTextContent("Detected");
-    expect(list).toHaveTextContent("100.88.12.34");
+    const sameWifi = await screen.findByRole("list", { name: "Same Wi-Fi" });
+    expect(sameWifi).toHaveTextContent("Local network");
+    expect(sameWifi).toHaveTextContent("Ready");
+    expect(sameWifi).not.toHaveTextContent("192.168.1.20");
+
+    const away = await screen.findByRole("list", { name: "Away from Wi-Fi" });
+    expect(away).toHaveTextContent("Relay");
+    expect(away).toHaveTextContent("Connected");
+    expect(away).not.toHaveTextContent("Linger Global");
+    expect(away).toHaveTextContent("Tailscale");
+    expect(away).toHaveTextContent("Detected");
+    expect(away).not.toHaveTextContent("100.88.12.34");
     expect(
-      within(list).queryByRole("button", { name: "Setup guide" }),
+      within(away).queryByRole("button", { name: "Setup guide" }),
     ).toBeNull();
   });
 
-  it("offers a collapsible Tailscale setup guide when no 100.x address is detected", async () => {
+  it("offers a collapsible Tailscale setup guide under Away from Wi-Fi when no 100.x address is detected", async () => {
     renderPage(
       () => [iphone],
       () => officialNodes,
       { lan: ["192.168.1.20"], tailscale: [] },
     );
-    const list = await screen.findByRole("list", {
-      name: "Direct connection",
-    });
-    expect(list).toHaveTextContent("Not detected");
-    const button = within(list).getByRole("button", { name: "Setup guide" });
+    const away = await screen.findByRole("list", { name: "Away from Wi-Fi" });
+    expect(away).toHaveTextContent("Not detected");
+    const button = within(away).getByRole("button", { name: "Setup guide" });
     expect(button).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(button);
     expect(button).toHaveAttribute("aria-expanded", "true");
-    expect(list).toHaveTextContent("Install Tailscale on this computer");
-    fireEvent.click(within(list).getByRole("button", { name: "Hide guide" }));
-    expect(list).not.toHaveTextContent("Install Tailscale on this computer");
+    expect(away).toHaveTextContent("Install Tailscale on this computer");
+    fireEvent.click(within(away).getByRole("button", { name: "Hide guide" }));
+    expect(away).not.toHaveTextContent("Install Tailscale on this computer");
   });
 
-  it("hides the direct connection section when older TeamHub omits direct address fields", async () => {
+  it("hides Same Wi-Fi and Tailscale rows when older TeamHub omits direct address fields", async () => {
     renderPage(
       () => [iphone],
       () => officialNodes,
     );
-    await screen.findByRole("list", { name: "Relay nodes" });
+    const away = await screen.findByRole("list", { name: "Away from Wi-Fi" });
     expect(
-      screen.queryByRole("list", { name: "Direct connection" }),
-    ).toBeNull();
+      await within(away).findByRole("switch", { name: "Use Relay" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Same Wi-Fi" })).toBeNull();
+    expect(away).not.toHaveTextContent("Tailscale");
   });
 });
