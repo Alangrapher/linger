@@ -1081,7 +1081,8 @@ func (u *KitUpdater) Apply(ctx context.Context, opts KitApplyOptions) (KitUpdate
 	opCtx, cancelOp := u.bindOperationContext(ctx)
 	defer cancelOp()
 
-	feedURL := strings.TrimSpace(opts.FeedURL)
+	explicitFeedURL := strings.TrimSpace(opts.FeedURL)
+	feedURL := explicitFeedURL
 	if feedURL == "" {
 		feedURL = u.feedBaseURL
 	}
@@ -1093,7 +1094,7 @@ func (u *KitUpdater) Apply(ctx context.Context, opts KitApplyOptions) (KitUpdate
 
 	needsCheck := cand == nil ||
 		opts.ForceRetry ||
-		cand.feedURL != feedURL ||
+		(explicitFeedURL != "" && cand.feedURL != explicitFeedURL) ||
 		(requestedChannel != "" && cand.manifest.Channel != requestedChannel) ||
 		u.now().Sub(cand.checkedAt) > kitCandidateMaxAge
 
@@ -1281,6 +1282,9 @@ func (u *KitUpdater) activateStagedKit(
 		status, err := u.commitActivationLocked(ctx, cand, staged, forceRetry)
 		if u.library != nil {
 			u.library.lifecycleMu.Unlock()
+		}
+		if err == nil {
+			u.refreshVoiceLibrariesAsync()
 		}
 		return status, err
 	}
@@ -1676,6 +1680,9 @@ func (u *KitUpdater) Rollback(ctx context.Context) (KitUpdateStatus, error) {
 		if u.library != nil {
 			u.library.lifecycleMu.Unlock()
 		}
+		if err == nil {
+			u.refreshVoiceLibrariesAsync()
+		}
 		return status, err
 	}
 }
@@ -1847,6 +1854,36 @@ func (u *KitUpdater) commitRollbackLocked(ctx context.Context) (KitUpdateStatus,
 		s.ErrorMessage = ""
 	})
 	return snap, nil
+}
+
+func (u *KitUpdater) refreshVoiceLibrariesAsync() {
+	if u == nil {
+		return
+	}
+	refreshSpeech := u.speech != nil && u.speech.hasPublisher
+	refreshTts := u.tts != nil && u.tts.hasPublisher
+	if !refreshSpeech && !refreshTts {
+		return
+	}
+	u.mu.Lock()
+	if u.closed {
+		u.mu.Unlock()
+		return
+	}
+	u.wg.Add(1)
+	u.mu.Unlock()
+
+	go func() {
+		defer u.wg.Done()
+		refreshCtx, cancel := context.WithTimeout(u.ctx, u.liveVerifyTimeout)
+		defer cancel()
+		if refreshSpeech {
+			_ = u.speech.Refresh(refreshCtx)
+		}
+		if refreshTts {
+			_ = u.tts.Refresh(refreshCtx)
+		}
+	}()
 }
 
 func (u *KitUpdater) restoreActiveRecordBestEffort(hadPrior bool, prior ActiveKitRecord) {

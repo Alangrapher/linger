@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
 )
 
 type builtTestV2Runtime struct {
@@ -772,5 +774,97 @@ func TestKitManifestV1ForbidsPythonRuntimeAndRejectsSchemaMismatch(t *testing.T)
 	}
 	if _, err := verifyExistingRuntimeDir(canceledCtx, toolsRoot, target, *mismatchedV2Expected.PythonRuntime); !errors.Is(err, context.Canceled) {
 		t.Fatalf("verifyExistingRuntimeDir(canceled) err = %v, want context.Canceled", err)
+	}
+}
+
+func TestKitUpdaterApplyReusesDirectFeedCandidateAndRefreshesVoicePublishers(t *testing.T) {
+	env := setupKitUpdaterTestEnv(t, "0.1.0.dev114")
+	target := CurrentKitTarget()
+	rt := buildRunnableV2RuntimeArchive(t, "3.12.16-r20260325.1a2b3c4d", fakeKitPythonConfig{})
+	v2Kit := buildRunnableV2ThinKitArchive(t, "0.2.0rc1", strings.Repeat("5", 40), rt, fakeKitPythonConfig{})
+	manifestRaw, sig := signV2KitManifestForArchive(t, env.signer, KitChannelNext, 200, v2Kit, nil)
+
+	var directHits atomic.Int32
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cli/localmodels/0.2.0rc1/manifest.json":
+			directHits.Add(1)
+			_, _ = w.Write(manifestRaw)
+		case "/cli/localmodels/0.2.0rc1/manifest.json.sig":
+			_, _ = w.Write([]byte(sig))
+		case "/cli/localmodels/python/" + rt.version + "/" + target + ".tgz":
+			_, _ = w.Write(rt.archiveBytes)
+		case "/cli/localmodels/0.2.0rc1/" + target + ".tgz":
+			_, _ = w.Write(v2Kit.archiveBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	speechPublished := make(chan wire.LocalSpeechSnapshot, 4)
+	ttsPublished := make(chan wire.LocalTtsSnapshot, 4)
+	speech := NewSpeech(SpeechOptions{
+		ToolHandle: env.handle,
+		Publish: func(snap wire.LocalSpeechSnapshot) {
+			select {
+			case speechPublished <- snap:
+			default:
+			}
+		},
+	})
+	defer speech.Close()
+	tts := NewTts(TtsOptions{
+		ToolHandle: env.handle,
+		Publish: func(snap wire.LocalTtsSnapshot) {
+			select {
+			case ttsPublished <- snap:
+			default:
+			}
+		},
+	})
+	defer tts.Close()
+
+	updater := NewKitUpdater(KitUpdaterOptions{
+		ToolHandle:         env.handle,
+		BundledTool:        env.bundled,
+		ToolsRoot:          env.toolsRoot,
+		StateDirectory:     env.stateDir,
+		BaseDirectory:      env.baseDir,
+		Speech:             speech,
+		Tts:                tts,
+		ComputerID:         "comp-direct-reuse",
+		LingerVersion:      "0.2.3",
+		DaemonVersion:      "0.77.0",
+		PublicKeys:         env.signer.publicKeys(),
+		HTTPClient:         newRoutedTLSClient(ts),
+		DisableNpmFallback: true,
+		DisableAutoCheck:   true,
+	})
+	defer updater.Close()
+
+	st, err := updater.Check(context.Background(), KitCheckOptions{
+		FeedURL: "https://releases.heylinger.com/cli/localmodels/0.2.0rc1/manifest.json",
+	})
+	if err != nil || st.State != KitUpdateStateAvailable {
+		t.Fatalf("direct Check failed: st=%+v err=%v", st, err)
+	}
+	// UI-style Apply omits FeedURL and must reuse the fresh direct-feed candidate.
+	st, err = updater.Apply(context.Background(), KitApplyOptions{})
+	if err != nil || st.State != KitUpdateStateUpToDate || st.CurrentVersion != "0.2.0rc1" {
+		t.Fatalf("Apply without FeedURL failed: st=%+v err=%v", st, err)
+	}
+	if directHits.Load() != 1 {
+		t.Fatalf("expected direct manifest to be fetched once (reused by Apply), got %d", directHits.Load())
+	}
+	select {
+	case <-speechPublished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected SpeechLibrary with Publish callback to refresh asynchronously after hot-swap")
+	}
+	select {
+	case <-ttsPublished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected TtsLibrary with Publish callback to refresh asynchronously after hot-swap")
 	}
 }

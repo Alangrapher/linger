@@ -76,13 +76,17 @@
     stale or incompatible records on startup while leaving
     `LINGER_LOCALMODELS_DEV_*` untouched. `Library`, `ModelSource`,
     `SpeechLibrary`, and `TtsLibrary` share one lock-free atomic `ToolHandle` so
-    in-process kit swaps bump the tool generation and automatically invalidate
-    cached Speech/TTS support probes and TTS voice lists without restarting the
+    in-process kit swaps bump the tool generation, automatically invalidate
+    cached Speech/TTS support probes and TTS voice lists, and asynchronously
+    refresh wired `SpeechLibrary`/`TtsLibrary` publishers without restarting the
     Daemon. `KitUpdater` performs silent background metadata-only checks (90 s
     initial delay plus bounded jitter, 6 h interval; disabled under
     `LINGER_LOCALMODELS_DEV_*`) against signed channel feeds (probing
-    `channels/v4/<ch>/` before falling back to root `channels/<ch>/`) with region-ordered
-    npm dist-tag fallback, never auto-downloading or auto-applying without an
+    `channels/v4/<ch>/` first, falling back to root `channels/<ch>/` when v4 is
+    absent or yields no eligible candidate due to rollout, rejection, or
+    incompatibility, and going straight to region-ordered npm dist-tag fallback
+    on transport/5xx errors; optional `LINGER_LOCALMODELS_KIT_FEED_URL` overrides
+    the default feed URL), never auto-downloading or auto-applying without an
     explicit trigger. On apply, it reuses any already-verified shared Python
     runtime for `npm-package-v2` kits (downloading only the thin kit on cache
     hit) or downloads via region-ordered mirrors over
