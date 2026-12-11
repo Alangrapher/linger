@@ -5,7 +5,11 @@ import { Icon } from "@/components/ui/icon";
 import type { Message } from "@/i18n/messages";
 import { useT } from "@/i18n/use-translation";
 
-import type { MeetingOutcome, MeetingTopic } from "./meeting-overview";
+import type {
+  MeetingNextStep,
+  MeetingOutcome,
+  MeetingTopic,
+} from "./meeting-overview";
 import { meetingsExtrasMessages } from "./meetings-extras.messages";
 import { meetingsMessages as m } from "./meetings.messages";
 
@@ -208,6 +212,52 @@ export function MeetingOutcomes({
             </div>
           </li>
         ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Focused post-meeting commitments for v4.6.2 Meeting Notes pages: a flat H3
+ * heading and bold action titles with lightweight parenthetical ownership or
+ * deadline only when explicit, plus an indented scope line.
+ */
+export function MeetingNextSteps({ steps }: { steps: MeetingNextStep[] }) {
+  const t = useT();
+  const title = t(meetingsExtrasMessages.nextSteps);
+  const separator = t(meetingsExtrasMessages.nextStepMetaSeparator);
+  return (
+    <section aria-label={title} className={sectionFrame}>
+      <h3 className="mb-2.5 mt-7 text-[18px] font-[580] leading-[1.35] tracking-[-0.01em] text-app-ink">
+        {title}
+      </h3>
+      <ul className="list-disc space-y-2.5 pl-5 text-[15px] leading-relaxed text-app-body marker:text-app-muted">
+        {steps.map((step, index) => {
+          const metaParts = [step.owner, step.deadline].filter(
+            (value): value is string => Boolean(value),
+          );
+          const meta =
+            metaParts.length > 0
+              ? t(meetingsExtrasMessages.nextStepMeta, {
+                  meta: metaParts.join(separator),
+                })
+              : "";
+          return (
+            <li key={index}>
+              <div>
+                <strong className="font-semibold text-app-ink">
+                  {step.title}
+                </strong>
+                {meta ? <span className="text-app-muted">{meta}</span> : null}
+              </div>
+              {step.details ? (
+                <p className="mt-1 pl-3 text-[14px] leading-relaxed text-app-muted">
+                  <RichText text={step.details} />
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
