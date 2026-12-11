@@ -1,0 +1,62 @@
+[
+  {
+    "name": "saved-wide",
+    "viewport": 1280,
+    "width": 502,
+    "preferred": [
+      "502"
+    ],
+    "max": "518",
+    "chat": 456
+  },
+  {
+    "name": "reopened-narrow",
+    "viewport": 768,
+    "width": 446,
+    "preferred": [
+      "502"
+    ],
+    "max": "446",
+    "chat": 0
+  },
+  {
+    "name": "recovered-wide",
+    "viewport": 1280,
+    "width": 502,
+    "preferred": [
+      "502"
+    ],
+    "max": "518",
+    "chat": 456
+  },
+  {
+    "name": "viewport-1100",
+    "viewport": 1100,
+    "width": 338,
+    "preferred": [
+      "502"
+    ],
+    "max": "338",
+    "chat": 440
+  },
+  {
+    "name": "viewport-1024",
+    "viewport": 1024,
+    "width": 702,
+    "preferred": [
+      "502"
+    ],
+    "max": "702",
+    "chat": 0
+  },
+  {
+    "name": "viewport-1280",
+    "viewport": 1280,
+    "width": 502,
+    "preferred": [
+      "502"
+    ],
+    "max": "518",
+    "chat": 456
+  }
+]

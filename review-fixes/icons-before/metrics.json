@@ -1,0 +1,77 @@
+[
+  {
+    "state": "hover",
+    "label": "Messages",
+    "color": "rgb(255, 255, 255)",
+    "background": "rgb(26, 26, 22)",
+    "icon": "rgb(26, 26, 22)",
+    "opacity": "1",
+    "focus": false
+  },
+  {
+    "state": "focus",
+    "label": "Messages",
+    "color": "rgb(255, 255, 255)",
+    "background": "rgb(26, 26, 22)",
+    "icon": "rgb(26, 26, 22)",
+    "opacity": "1",
+    "focus": true
+  },
+  {
+    "state": "hover",
+    "label": "Library",
+    "color": "rgb(255, 255, 255)",
+    "background": "rgb(26, 26, 22)",
+    "icon": "rgb(26, 26, 22)",
+    "opacity": "1",
+    "focus": false
+  },
+  {
+    "state": "focus",
+    "label": "Library",
+    "color": "rgb(255, 255, 255)",
+    "background": "rgb(26, 26, 22)",
+    "icon": "rgb(26, 26, 22)",
+    "opacity": "1",
+    "focus": true
+  },
+  {
+    "state": "hover",
+    "label": "Wiki",
+    "color": "rgb(255, 255, 255)",
+    "background": "rgb(26, 26, 22)",
+    "icon": "rgb(26, 26, 22)",
+    "opacity": "1",
+    "focus": false
+  },
+  {
+    "state": "focus",
+    "label": "Wiki",
+    "color": "rgb(255, 255, 255)",
+    "background": "rgb(26, 26, 22)",
+    "icon": "rgb(26, 26, 22)",
+    "opacity": "1",
+    "focus": true
+  },
+  {
+    "state": "hover",
+    "label": "Connectors",
+    "color": "rgb(255, 255, 255)",
+    "background": "rgb(26, 26, 22)",
+    "icon": "rgb(26, 26, 22)",
+    "opacity": "1",
+    "focus": false
+  },
+  {
+    "state": "focus",
+    "label": "Connectors",
+    "color": "rgb(255, 255, 255)",
+    "background": "rgb(26, 26, 22)",
+    "icon": "rgb(26, 26, 22)",
+    "opacity": "1",
+    "focus": true
+  },
+  {
+    "reducedMotionTransition": "0.15s"
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "name": "english",
+    "lang": "en",
+    "line": "22.5px",
+    "code": "21px"
+  },
+  {
+    "name": "chinese",
+    "lang": "zh-CN",
+    "han": "sc",
+    "line": "26px",
+    "code": "21px"
+  },
+  {
+    "name": "english-restored",
+    "lang": "en",
+    "han": "sc",
+    "line": "26px",
+    "code": "21px"
+  }
+]
