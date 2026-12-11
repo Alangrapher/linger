@@ -1,6 +1,8 @@
 import type { TeamHubMessageActivityRecord } from "@/features/teamhub/teamhub-types";
 import type { Translate } from "@/i18n/language";
 
+import { isTeamHubMessageDelivery } from "../../runtime-status/teamhub-command";
+import { nativeToolKind } from "../../runtime-status/runtime-tool-presentation";
 import { runPanelMessages as m } from "./run-panel.messages";
 
 // Reads native Runtime history records of every Runtime's shape: Codex
@@ -12,18 +14,38 @@ type HistoryCategory = TeamHubMessageActivityRecord["category"];
 /** The shell command a native tool call ran, for any Runtime's shape. */
 export function nativeCommand(record: TeamHubMessageActivityRecord) {
   const payload = nativePayload(record);
+  const invocation = asObject(payload?.invocation);
   const block = nativeContentBlock(record, payload);
   const input =
     asObject(block?.input) ??
     asObject(block?.arguments) ??
     asObject(payload?.args) ??
+    parseObject(invocation?.arguments) ??
     parseObject(payload?.arguments) ??
     asObject(payload?.action) ??
     payload;
   const command = input?.CommandLine ?? input?.cmd ?? input?.command;
-  if (typeof command === "string") return command;
-  if (Array.isArray(command)) return command.filter(isString).join(" ");
-  return undefined;
+  if (typeof command !== "string" && !Array.isArray(command)) return undefined;
+  const inputCommand =
+    typeof command === "string" ? command : command.filter(isString);
+  const name =
+    stringValue(invocation?.tool) ??
+    record.tool_name ??
+    stringValue(block?.name) ??
+    stringValue(payload?.name) ??
+    record.native_type.split(".").at(-1) ??
+    "";
+  const shell =
+    name === "exec" ||
+    nativeToolKind(name, stringValue(invocation?.server)) === "command";
+  return {
+    text:
+      typeof inputCommand === "string" ? inputCommand : inputCommand.join(" "),
+    messageDelivery:
+      record.category === "tool_call" &&
+      shell &&
+      isTeamHubMessageDelivery(inputCommand),
+  };
 }
 
 export function nativeOutput(record: TeamHubMessageActivityRecord) {

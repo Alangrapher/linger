@@ -34,7 +34,24 @@ describe("RuntimeHistoryView", () => {
     const userMessage = screen.getByText("Please inspect the Room");
     expect(userMessage).toBeVisible();
     expect(userMessage.closest("details")).toBeNull();
-    expect(screen.getByText("Inspecting Room context")).toBeVisible();
+    for (const text of [
+      userMessage,
+      screen.getByText("Inspecting Room context"),
+    ]) {
+      const row = text.closest("li")!;
+      expect(row).toHaveClass(
+        "text-xs",
+        "leading-5",
+        "text-app-activity-muted",
+      );
+      expect(row).not.toHaveClass("text-app-ink");
+      expect(row.querySelector("svg")).toHaveAttribute("width", "14");
+      expect(within(row).getByRole("region")).toContainElement(text);
+    }
+    expect(userMessage.closest(".message-markdown")).toHaveAttribute(
+      "data-variant",
+      "activity-thought",
+    );
     expect(screen.queryByText("Recorded data")).not.toBeInTheDocument();
     expect(container.querySelector('[aria-label="Activity log"]')).toHaveClass(
       "bg-card",
@@ -144,6 +161,36 @@ describe("RuntimeHistoryView", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 
+  it("highlights only delivery calls in single and grouped native history rows", () => {
+    const commands = [
+      ["exec", "teamhub message send --content Done"],
+      ["Bash", "teamhub message read --json"],
+      ["exec_command", "echo 'teamhub message send'"],
+      ["Read", "teamhub message card"],
+    ] as const;
+    const records = commands.map(([tool_name, command], ordinal) =>
+      claudeRecord(ordinal, "tool_call", {
+        native_type: "response_item.function_call",
+        tool_name,
+        tool_call_id: String(ordinal),
+        native_record: { payload: { arguments: JSON.stringify({ command }) } },
+      }),
+    );
+    const { rerender } = render(
+      <RuntimeHistoryView records={records.slice(0, 1)} />,
+    );
+    expect(screen.getByTitle("exec")).toHaveClass("text-app-ink");
+    rerender(<RuntimeHistoryView records={records} />);
+    const group = screen.getByRole("button", { name: "Exec · 4 steps" });
+    expect(group).toHaveClass("text-app-activity-muted");
+    fireEvent.click(group);
+    for (const [index, [name]] of commands.entries()) {
+      expect(screen.getByTitle(name).closest("li")).toHaveClass(
+        index === 0 ? "text-app-ink" : "text-app-activity-muted",
+      );
+    }
+  });
+
   it("names native MCP completions by the raw invocation's tool", () => {
     render(
       <RuntimeHistoryView
@@ -168,27 +215,37 @@ describe("RuntimeHistoryView", () => {
     expect(screen.queryByText(/README/)).not.toBeInTheDocument();
   });
 
-  it("renders Activity response messages as Markdown", () => {
-    render(
-      <RuntimeHistoryView
-        records={[
-          claudeRecord(0, "message", {
-            native_type: "response_item.message",
-            role: "assistant",
-            native_record: {
-              payload: {
-                content: "Check complete: **fixed**.",
-                role: "assistant",
+  it.each(["commentary", "final_answer"])(
+    "renders %s as muted Activity Markdown",
+    (phase) => {
+      render(
+        <RuntimeHistoryView
+          records={[
+            claudeRecord(0, "message", {
+              native_type: "response_item.message",
+              role: "assistant",
+              phase,
+              native_record: {
+                payload: {
+                  content: "Check complete: **fixed**.",
+                  role: "assistant",
+                },
+                type: "response_item",
               },
-              type: "response_item",
-            },
-          }),
-        ]}
-      />,
-    );
+            }),
+          ]}
+        />,
+      );
 
-    expect(screen.getByText("fixed").tagName).toBe("STRONG");
-  });
+      const formatted = screen.getByText("fixed");
+      expect(formatted.tagName).toBe("STRONG");
+      expect(formatted.closest("li")).toHaveClass("text-app-activity-muted");
+      expect(formatted.closest(".message-markdown")).toHaveAttribute(
+        "data-variant",
+        "activity-thought",
+      );
+    },
+  );
 
   it("opens the Task a create step's receipt names", async () => {
     const created = "workitem_0123456789abcdef0123456789abcdef";

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   fireEvent,
   render,
@@ -8,6 +10,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import type { TeamHubMessageActivityRecord } from "@/features/teamhub/teamhub-types";
+import { MessageMarkdown } from "../../chat/message-markdown";
 import { writeClipboardText } from "@/lib/clipboard";
 
 import {
@@ -20,6 +23,112 @@ vi.mock("@/lib/clipboard", () => ({
 }));
 
 describe("RuntimeTrajectoryView", () => {
+  it("applies muted two-line prose to reasoning, commentary, and reply Markdown", () => {
+    // Load the production stylesheet so nested chat typography participates in the cascade.
+    const style = document.createElement("style");
+    style.textContent = readFileSync(
+      resolve(import.meta.dirname, "../../chat/message-markdown.css"),
+      "utf8",
+    );
+    document.head.append(style);
+    const message = (ordinal: number, text: string) =>
+      codex(ordinal, "message", "response_item.message", {
+        content: text,
+        role: "assistant",
+      });
+    const records = [
+      codex(0, "reasoning", "response_item.reasoning", {
+        summary: [{ text: "Planning" }],
+      }),
+      { ...message(1, "Commentary"), phase: "commentary" },
+      message(
+        2,
+        "## Heading\n\nParagraph with `code`.\n\n- List item\n\n> Quote\n\n| Column |\n| --- |\n| Cell |\n\n```js\nvalue\n```",
+      ),
+    ];
+    render(
+      <>
+        <RuntimeTrajectoryView records={records} live={false} />
+        <MessageMarkdown authorKind="agent" body="Room chat" />
+      </>,
+    );
+    for (const text of ["Planning", "Commentary", "Heading"]) {
+      const row = screen.getByText(text).closest("li")!;
+      expect(row).toHaveClass(
+        "text-xs",
+        "leading-5",
+        "text-app-activity-muted",
+      );
+      expect(row).not.toHaveClass("text-app-ink");
+      expect(row.querySelector("svg")).toHaveAttribute("width", "14");
+      expect(within(row).getByRole("region")).toContainElement(
+        screen.getByText(text),
+      );
+    }
+    const note = screen.getByText("Commentary");
+    expect(note.closest("li")).toHaveAttribute("data-phase", "commentary");
+    const markdown = screen.getByText("Heading").closest(".message-markdown")!;
+    for (const selector of [
+      "p",
+      "h2",
+      "code",
+      "li",
+      "blockquote",
+      "pre code",
+      "th",
+      "td",
+    ]) {
+      const element = markdown.querySelector(selector)!;
+      expect(getComputedStyle(element), selector).toMatchObject({
+        color: "var(--app-activity-muted)",
+        fontSize: "12px",
+        lineHeight: "20px",
+      });
+    }
+    expect(getComputedStyle(note)).toMatchObject({
+      color: "var(--app-activity-muted)",
+      fontSize: "12px",
+      lineHeight: "20px",
+    });
+    expect(getComputedStyle(screen.getByText("Room chat"))).toMatchObject({
+      color: "var(--app-ink)",
+      fontSize: "15px",
+    });
+  });
+
+  it("uses ink for pending and completed TeamHub deliveries and keeps reads muted", () => {
+    const command = "teamhub message send --content Done";
+    const calls = [command, "teamhub message read"].map((cmd, ordinal) =>
+      codex(ordinal, "tool_call", "response_item.function_call", {
+        arguments: { cmd },
+        call_id: String(ordinal),
+        name: "exec_command",
+      }),
+    );
+    const { rerender } = render(<RuntimeTrajectoryView live records={calls} />);
+    const send = screen.getByTitle(`Ran ${command}`);
+    expect(send).not.toHaveClass("activity-shimmer");
+    expect(send.parentElement).toHaveClass("text-app-ink");
+    expect(
+      screen.getByTitle("Ran teamhub message read").parentElement,
+    ).toHaveClass("text-app-activity-muted");
+    const receipt = codex(
+      2,
+      "tool_result",
+      "response_item.function_call_output",
+      { call_id: "0", output: "Delivered" },
+    );
+    rerender(
+      <RuntimeTrajectoryView live={false} records={[...calls, receipt]} />,
+    );
+    const button = screen.getByRole("button", { name: `Ran ${command}` });
+    expect(button).toHaveClass("text-app-ink");
+    fireEvent.click(button);
+    expect(screen.getByRole("region", { name: "Output" })).toHaveClass(
+      "text-app-ink",
+    );
+  });
+
   it("wraps a Codex command once in the card header and keeps its output copyable", async () => {
     const command = "pnpm --filter @linger/web test src/i18n/catalog.test.ts";
     const records = [
@@ -81,8 +190,8 @@ describe("RuntimeTrajectoryView", () => {
       "font-mono",
       "whitespace-pre-wrap",
       "break-words",
-      "text-app-ink",
     );
+    expect(commandCard).toHaveClass("text-app-activity-muted");
     expect(header).not.toHaveClass("truncate");
     expect(within(commandCard).getAllByText(command)).toHaveLength(1);
     expect(commandCard.querySelector("pre")).toHaveTextContent("12 passed");
@@ -320,9 +429,9 @@ describe("RuntimeTrajectoryView", () => {
       "bg-app-activity-hover",
       "text-app-activity-muted",
     );
-    expect(summary.previousElementSibling).toHaveClass(
-      "text-app-activity-muted",
-    );
+    expect(
+      summary.previousElementSibling?.closest(".text-app-activity-muted"),
+    ).toBe(summary.parentElement);
     fireEvent.click(summary);
     const card = screen.getByRole("region", { name: "Output" });
     expect(screen.getAllByText("Failed")).toHaveLength(1);

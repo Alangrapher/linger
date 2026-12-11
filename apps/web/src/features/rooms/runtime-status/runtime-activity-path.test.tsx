@@ -386,6 +386,7 @@ describe("Runtime activity path", () => {
         </QueryClientProvider>,
       );
       const send = screen.getByTitle("Message: Send");
+      expect(send).toHaveClass("text-app-ink");
       expect(
         within(send).getByText("Sent update").nextElementSibling,
       ).toHaveTextContent(outcome === "canceled" ? "Canceled" : "Declined");
@@ -766,7 +767,10 @@ describe("Runtime activity path", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Show all activity (2 more)" }),
     );
-    expect(screen.getByText("Sent update")).toBeVisible();
+    expect(screen.getByText("Sent update").parentElement).toHaveClass(
+      "text-app-ink",
+    );
+    expect(clusterButton).toHaveClass("text-app-activity-muted");
     expect(
       screen.getAllByRole("button", { name: "Prepared a reply" }),
     ).toHaveLength(2);
@@ -1252,9 +1256,11 @@ describe("Runtime activity path", () => {
       "bg-app-activity-hover",
       "text-app-activity-muted",
     );
-    expect(within(launch.parentElement!).getByRole("img")).toHaveClass(
-      "text-app-activity-muted",
-    );
+    expect(
+      within(launch.parentElement!)
+        .getByRole("img")
+        .closest(".text-app-activity-muted"),
+    ).toBe(launch.parentElement);
     expect(screen.queryByRole("region")).toBeNull();
 
     expect(
@@ -1702,7 +1708,26 @@ describe("Runtime activity path", () => {
     },
   );
 
-  it("renders long and multiline stage narratives in full without Spoiler truncation and keeps replies collapsed until selected", async () => {
+  it("folds muted thinking at two lines and expands the published reply in ink", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          this.callback(
+            [
+              {
+                target,
+                contentRect: { height: 60, width: 320 },
+              } as ResizeObserverEntry,
+            ],
+            this,
+          );
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    );
     const title =
       "First stage narrative paragraph.\nSecond line of full narrative. "
         .repeat(3)
@@ -1733,15 +1758,30 @@ describe("Runtime activity path", () => {
       />,
     );
 
-    expect(
-      screen.queryByRole("button", { name: "Show more" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Show less" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText(/Second line of full narrative/)).toBeVisible();
+    const thought = screen
+      .getByText(/Second line of full narrative/)
+      .closest("li")!;
+    expect(thought).toHaveClass(
+      "text-xs",
+      "leading-5",
+      "text-app-activity-muted",
+    );
+    expect(thought).not.toHaveClass("text-app-ink");
+    expect(thought).not.toHaveClass("text-[15px]");
+    expect(thought.querySelector("svg")).toHaveAttribute("width", "14");
+    const more = await within(thought).findByRole("button", {
+      name: "Show more",
+    });
+    const region = document.getElementById(more.getAttribute("aria-controls")!);
+    expect(region?.style.maxHeight).toContain("2.5rem");
+    fireEvent.click(more);
+    const less = within(thought).getByRole("button", { name: "Show less" });
+    expect(less).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(less);
+    expect(more).toHaveAttribute("aria-expanded", "false");
 
     const replyBtn = screen.getByRole("button", { name: "Prepared a reply" });
+    expect(replyBtn).toHaveClass("text-app-ink");
     expect(replyBtn).toHaveAttribute("aria-expanded", "false");
     expect(
       document.getElementById(replyBtn.getAttribute("aria-controls")!),
@@ -1749,6 +1789,12 @@ describe("Runtime activity path", () => {
     fireEvent.click(replyBtn);
     expect(replyBtn).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(reply)).toBeVisible();
+    expect(screen.getByText(reply).closest("section")).toHaveClass(
+      "text-app-ink",
+    );
+    expect(
+      screen.getByText(reply).closest(".message-markdown"),
+    ).toHaveAttribute("data-variant", "activity-output");
   });
 
   it("shows all Markdown response paragraphs and list items without clipping", () => {
@@ -1825,6 +1871,9 @@ describe("Runtime activity path", () => {
       );
 
       const elapsed = screen.getByTestId("activity-elapsed-bar");
+      expect(
+        screen.getByText("Drafting deck outline").querySelector(".town-caret"),
+      ).not.toBeNull();
       expect(elapsed).toHaveTextContent("Working for 8s");
       expect(elapsed.querySelector(".activity-shimmer")).not.toBeNull();
 
@@ -1847,6 +1896,9 @@ describe("Runtime activity path", () => {
           updatedAt={endIso}
         />,
       );
+      expect(
+        screen.getByText("Drafting deck outline").querySelector(".town-caret"),
+      ).toBeNull();
       expect(elapsed).toHaveTextContent("Worked for 21s");
       expect(elapsed.querySelector(".activity-shimmer")).toBeNull();
 
@@ -2075,8 +2127,8 @@ describe("Runtime activity path", () => {
         "font-mono",
         "whitespace-pre-wrap",
         "break-words",
-        "text-app-ink",
       );
+      expect(commandSection).toHaveClass("text-app-activity-muted");
       expect(commandHeader).not.toHaveClass("truncate");
       const commandBody = commandSection.querySelector("pre code");
       expect(commandBody?.textContent).toBe(commandOutput);
